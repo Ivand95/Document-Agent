@@ -650,6 +650,37 @@ class PostgresIntegrationTest(unittest.TestCase):
                 with c.transaction():
                     q("update @@capability_operations set command = '{\"a\": 1}' returning 1")
 
+    def test_code_tool_versions_rules(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            uploader = self.upsert(c, oid="oid-up", email="up@coop.test")[0]
+            reviewer = self.upsert(c, oid="oid-rev", email="rev@coop.test")[0]
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            cap = q("insert into @@capabilities (key, kind, name) values ('count_words', 'code_tool', 'C') returning id")[0][0]
+            version = q("insert into @@code_tool_versions (capability_id, version, manifest, files, sha256, "
+                        "uploaded_by_user, uploaded_by) values (%s, 1, '{}', '{\"handler.py\": \"x\"}', %s, %s, 'up') "
+                        "returning id", cap, "a" * 64, uploader)[0][0]
+            for sql, args in (
+                ("update @@code_tool_versions set status = 'approved', reviewed_by_user = %s, reviewed_by = 'up', "
+                 "reviewed_at = now() where id = %s", (uploader, version)),  # the uploader approving
+                ("update @@code_tool_versions set status = 'approved' where id = %s", (version,)),  # no reviewer
+                ("update @@code_tool_versions set files = '{}' where id = %s", (version,)),  # code changed
+            ):
+                with self.assertRaises(psycopg.errors.CheckViolation, msg=sql):
+                    with c.transaction():
+                        q(sql + " returning 1", *args)
+            q("update @@code_tool_versions set status = 'approved', reviewed_by_user = %s, reviewed_by = 'rev', "
+              "reviewed_at = now() where id = %s returning 1", reviewer, version)
+            with self.assertRaises(psycopg.errors.UniqueViolation):
+                with c.transaction():
+                    q("insert into @@code_tool_versions (capability_id, version, manifest, files, sha256, uploaded_by) "
+                      "values (%s, 1, '{}', '{}', %s, 'x') returning 1", cap, "b" * 64)
+            q("delete from @@capabilities where id = %s returning 1", cap)
+            self.assertEqual(q("select count(*) from @@code_tool_versions")[0][0], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

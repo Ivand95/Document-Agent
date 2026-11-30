@@ -119,6 +119,17 @@ temporary directory, with a minimal environment (config `env`, plus secrets mapp
 with `env_from_connection`), time, memory and output limits, and never as root
 (`CAPABILITY_RUN_AS_USER`).
 
+### Code tools
+
+Tool admins (role `tool_admin`) upload a zip at `POST /admin/code-tools/upload` (body: the zip): `tool.yaml`
+(key, name, description, data_class, input/output schema, timeout, memory, optional `llm` model, tests)
+and `handler.py` with `def run(args, ctx)`. The package is validated and its tests run in the separate
+`tool_runner/` service (no app secrets, no internet, no database routes; `ctx.llm` is answered from each
+test's `llm_responses`). A version becomes active only when another tool admin approves it; every upload
+is a new version, and `POST /admin/code-tools/{id}/rollback` returns to an earlier approved one. At run time
+`ctx.llm` goes back through the app's model gateway with a short-lived per-run token. The runner's
+libraries are `tool_runner/requirements.txt` (empty: standard library only, until the list is agreed).
+
 ### Prompt tools
 
 Admins with the `prompt_tools` admin area (roles `admin`, `tool_admin`; migration 0008) build tools

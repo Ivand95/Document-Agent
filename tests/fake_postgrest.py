@@ -34,6 +34,10 @@ DEFAULTS = {
     },
 }
 DEFAULTS["user_admin_departments"] = lambda: {"created_at": _now(), "created_by": "system"}
+DEFAULTS["code_tool_versions"] = lambda: {
+    "id": str(uuid.uuid4()), "status": "pending", "report": {}, "uploaded_at": _now(), "reviewed_by_user": None,
+    "reviewed_by": None, "reviewed_at": None, "review_note": None,
+}
 DEFAULTS.update({
     "llm_providers": lambda: {"id": str(uuid.uuid4()), "connection_id": None, "enabled": False, "updated_at": None,
                               "updated_by": None},
@@ -53,9 +57,11 @@ UNIQUE = {
     "llm_providers": [("key",)],
     "llm_models": [("provider_id", "model_id")],
     "user_admin_departments": [("user_id", "department")],
+    "code_tool_versions": [("capability_id", "version")],
 }
 NOT_NULL = {"llm_models": ("enabled", "available", "max_data_class", "routing", "supports_tools")}
-CASCADE = {"capabilities": [("capability_operations", "capability_id"), ("connections", "capability_id")]}
+CASCADE = {"capabilities": [("capability_operations", "capability_id"), ("connections", "capability_id"),
+                            ("code_tool_versions", "capability_id")]}
 
 
 def _error(code, message):

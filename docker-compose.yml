@@ -11,8 +11,28 @@ services:
       - "8000:8000"       # Map port 8000 of the container to port 8000 on the host
     environment:
       - PYTHONUNBUFFERED=1 # Ensure Python output is logged in real time
+      - TOOL_RUNNER_URL=http://tool-runner:8080
+      - CODE_TOOLS_CALLBACK_URL=http://app:8000/internal/code-tools/llm
+      - TOOL_RUNNER_TOKEN=${TOOL_RUNNER_TOKEN:-}
+    networks: [default, tools]
     command: >
       /bin/sh -c "uv run uvicorn main:app --app-dir app --host 0.0.0.0 --port 8000 --ws-max-size 65536"
+
+  # Runs admin-written code tools (WP4b). Only the app can reach it and it can only reach the app:
+  # no internet, no Supabase, no company databases. No app secrets: only its own token.
+  tool-runner:
+    build:
+      context: ./tool_runner
+    environment:
+      - TOOL_RUNNER_TOKEN=${TOOL_RUNNER_TOKEN:-}
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 2g
+    pids_limit: 128
+    networks: [tools]
 
   indexer:
     build:
@@ -28,3 +48,7 @@ services:
 
 volumes:
   indexing_data:
+
+networks:
+  tools:
+    internal: true  # no route out: only app <-> tool-runner

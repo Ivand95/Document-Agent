@@ -41,7 +41,7 @@ APP_TABLES = (
     "roles", "user_roles", "role_mappings", "permissions", "audit_log",
     "capabilities", "capability_operations", "connections",
     "llm_providers", "llm_models", "llm_usage",
-    "user_admin_departments",
+    "user_admin_departments", "code_tool_versions",
 )
 
 
@@ -237,6 +237,8 @@ def check_search_ready(client=global_supabase_client):
         f"table {SUPABASE_SCHEMA}.permissions": lambda: schema.table("permissions").select("id").limit(1).execute(),
         # Tools, MCP servers and CLIs the agents may call
         f"table {SUPABASE_SCHEMA}.capabilities": lambda: schema.table("capabilities").select("id,last_test").limit(1).execute(),
+        f"table {SUPABASE_SCHEMA}.code_tool_versions": lambda: schema.table("code_tool_versions")
+        .select("id").limit(1).execute(),
         f"table {SUPABASE_SCHEMA}.capability_operations": lambda: schema.table("capability_operations")
         .select("operation,command").limit(1).execute(),
         f"table {SUPABASE_SCHEMA}.llm_models": lambda: schema.table("llm_models").select("id").limit(1).execute(),

@@ -14,8 +14,10 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 from api import auth, chat, me  # noqa: E402
+from api.internal import code_tools as internal_code_tools  # noqa: E402
 from api.admin import audit as admin_audit  # noqa: E402
 from api.admin import capabilities as admin_capabilities  # noqa: E402
+from api.admin import code_tools as admin_code_tools  # noqa: E402
 from api.admin import ingestion as admin_ingestion  # noqa: E402
 from api.admin import mcp_oauth as admin_mcp_oauth  # noqa: E402
 from api.admin import models as admin_models  # noqa: E402
@@ -78,9 +80,11 @@ app.include_router(admin_rbac.router)
 app.include_router(admin_audit.router)
 app.include_router(admin_mcp_oauth.router)  # before admin_capabilities: /oauth/callback isn't an id
 app.include_router(admin_capabilities.router)
+app.include_router(admin_code_tools.router)
 app.include_router(admin_models.router)
 app.include_router(admin_prompt_tools.router)
 app.include_router(me.router)
+app.include_router(internal_code_tools.router)
 
 
 if __name__ == "__main__":
