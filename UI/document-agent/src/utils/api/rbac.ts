@@ -136,3 +136,11 @@ export const deletePermission = (token: string, id: string) =>
 
 export const getEffective = (token: string, userId: string, signal?: AbortSignal) =>
   http.get<EffectivePermissions>(`/admin/rbac/users/${userId}/effective`, { ...bearer(token), signal });
+
+/** Every rule (of every role and user) on one resource type: the matrix in resource mode filters them. */
+export const listResourcePermissions = (token: string, resourceType: ResourceType, signal?: AbortSignal) =>
+  http.get<{ permissions: Permission[] }>("/admin/rbac/permissions", {
+    ...bearer(token),
+    params: { resource_type: resourceType },
+    signal,
+  });

@@ -9,6 +9,15 @@ if (!BACKEND_URL) {
   );
 }
 
+/** The backend's origin, to check where a popup's postMessage comes from. */
+export const backendOrigin = () => {
+  try {
+    return new URL(BACKEND_URL).origin;
+  } catch {
+    return "";
+  }
+};
+
 const WS_URL = (BACKEND_URL ?? "").replace(/^http/, "ws");
 
 export const http = axios.create({

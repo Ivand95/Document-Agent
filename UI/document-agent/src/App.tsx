@@ -23,6 +23,12 @@ const RbacLayout = lazy(() => import('./admin/rbac/RbacLayout').then((m) => ({ d
 const RolesList = lazy(() => import('./admin/rbac/RolesList').then((m) => ({ default: m.RolesList })))
 const RoleDetail = lazy(() => import('./admin/rbac/RoleDetail').then((m) => ({ default: m.RoleDetail })))
 const MappingsPage = lazy(() => import('./admin/rbac/MappingsPage').then((m) => ({ default: m.MappingsPage })))
+const CapabilitiesList = lazy(() =>
+  import('./admin/capabilities/CapabilitiesList').then((m) => ({ default: m.CapabilitiesList })),
+)
+const CapabilityDetail = lazy(() =>
+  import('./admin/capabilities/CapabilityDetail').then((m) => ({ default: m.CapabilityDetail })),
+)
 
 const STORAGE_KEY = 'document-agent-user'
 const EMPTY_USER: UserInfo = { access_token: '', name: '', email: '', department: '' }
@@ -152,6 +158,22 @@ function App() {
               <Route path="roles/:id" element={<RoleDetail />} />
               <Route path="mappings" element={<MappingsPage />} />
             </Route>
+            <Route
+              path="capabilities"
+              element={
+                <RequireArea area="capabilities">
+                  <CapabilitiesList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="capabilities/:id"
+              element={
+                <RequireArea area="capabilities">
+                  <CapabilityDetail />
+                </RequireArea>
+              }
+            />
             <Route path="*" element={<AdminIndex />} />
           </Route>
         </Routes>

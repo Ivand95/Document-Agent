@@ -21,6 +21,12 @@ describe("actionLabel", () => {
     expect(actionLabel("something.new")).toBe("something.new");
     expect(actionLabel("constructor")).toBe("constructor");
   });
+
+  it("labels the MCP actions", () => {
+    expect(actionLabel("capability.discover")).toBe("Operaciones descubiertas");
+    expect(actionLabel("connection.oauth_start")).toBe("Autorización OAuth iniciada");
+    expect(actionLabel("connection.oauth_connect")).toBe("Autorización OAuth completada");
+  });
 });
 
 describe("CATEGORIES", () => {
@@ -82,9 +88,14 @@ describe("resources", () => {
     expect(resourceLink("user", "u1", ["audit"])).toBeNull();
     expect(resourceLink("role", "r1", ["users"])).toBeNull();
     expect(resourceLink("role", "r1", ["rbac"])).toBe("/admin/rbac/roles/r1");
-    expect(resourceLink("capability", "web_search", ["capabilities"])).toBeNull();
+    expect(resourceLink("model", "gpt", ["models"])).toBeNull();
     expect(resourceLink(null, "u1", ["users"])).toBeNull();
     expect(resourceLink("user", null, ["users"])).toBeNull();
+  });
+
+  it("links a capability by its key once the area is open", () => {
+    expect(resourceLink("capability", "github_mcp", ["capabilities"])).toBe("/admin/capabilities/github_mcp");
+    expect(resourceLink("capability", "github_mcp", [])).toBeNull();
   });
 });
 

@@ -320,3 +320,29 @@
   margin: 0;
   font-size: inherit;
 }
+
+/* ---- Toggle ---- */
+.admin-page .admin-toggle .MuiSwitch-switchBase.Mui-checked {
+  color: var(--chat-accent);
+}
+
+.admin-page .admin-toggle .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track {
+  background-color: var(--chat-accent);
+  opacity: 0.6;
+}
+
+.admin-page .admin-toggle .MuiSwitch-track {
+  background-color: var(--chat-text-muted);
+}
+
+/* ---- Chips (scopes) ---- */
+.admin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.admin-page .admin-chips .MuiChip-root {
+  color: var(--chat-text);
+  border-color: var(--chat-border);
+}

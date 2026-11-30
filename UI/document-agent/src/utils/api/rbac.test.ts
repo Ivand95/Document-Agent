@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { http } from "../axios";
-import { listPermissions, setPermission } from "./rbac";
+import { listPermissions, listResourcePermissions, setPermission } from "./rbac";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -31,5 +31,17 @@ describe("rbac api", () => {
     };
     await setPermission("tok", body);
     expect(put).toHaveBeenCalledWith("/admin/rbac/permissions", body, { headers: { Authorization: "Bearer tok" } });
+  });
+});
+
+describe("listResourcePermissions", () => {
+  it("asks for every rule of a resource type", async () => {
+    const get = vi.spyOn(http, "get").mockResolvedValue({ data: { permissions: [] } });
+    await listResourcePermissions("tok", "capability");
+    expect(get).toHaveBeenCalledWith("/admin/rbac/permissions", {
+      headers: { Authorization: "Bearer tok" },
+      params: { resource_type: "capability" },
+      signal: undefined,
+    });
   });
 });

@@ -25,6 +25,7 @@ export const ACTION_LABELS: Record<string, string> = {
   "capability.update": "Capacidad modificada",
   "capability.delete": "Capacidad eliminada",
   "capability.sync_native": "Capacidades nativas sincronizadas",
+  "capability.discover": "Operaciones descubiertas",
   "capability.call": "Llamada a capacidad",
   "operation.create": "Operación creada",
   "operation.update": "Operación modificada",
@@ -35,6 +36,8 @@ export const ACTION_LABELS: Record<string, string> = {
   "connection.secret_set": "Secreto de conexión guardado",
   "connection.secret_clear": "Secreto de conexión borrado",
   "connection.check": "Conexión comprobada",
+  "connection.oauth_start": "Autorización OAuth iniciada",
+  "connection.oauth_connect": "Autorización OAuth completada",
   "model.create": "Modelo añadido",
   "model.update": "Modelo modificado",
   "model.delete": "Modelo eliminado",
@@ -98,6 +101,8 @@ export const resourceTypeLabel = (type: string | null) => (type ? labelOf(RESOUR
 
 /** Screens a resource can be opened in. Capabilities and models add theirs in phases 4 and 5. */
 const RESOURCE_ROUTES: Record<string, { area: AdminArea; path: (id: string) => string }> = {
+  // The audit log stores the capability's key; the detail route redirects a key to its id
+  capability: { area: "capabilities", path: (key) => `/admin/capabilities/${encodeURIComponent(key)}` },
   user: { area: "users", path: (id) => `/admin/users/${encodeURIComponent(id)}` },
   role: { area: "rbac", path: (id) => `/admin/rbac/roles/${encodeURIComponent(id)}` },
 };
