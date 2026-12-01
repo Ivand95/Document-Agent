@@ -88,7 +88,7 @@ describe("resources", () => {
     expect(resourceLink("user", "u1", ["audit"])).toBeNull();
     expect(resourceLink("role", "r1", ["users"])).toBeNull();
     expect(resourceLink("role", "r1", ["rbac"])).toBe("/admin/rbac/roles/r1");
-    expect(resourceLink("model", "gpt", ["models"])).toBeNull();
+    expect(resourceLink("model", "gpt", [])).toBeNull();
     expect(resourceLink(null, "u1", ["users"])).toBeNull();
     expect(resourceLink("user", null, ["users"])).toBeNull();
   });
@@ -96,6 +96,12 @@ describe("resources", () => {
   it("links a capability by its key once the area is open", () => {
     expect(resourceLink("capability", "github_mcp", ["capabilities"])).toBe("/admin/capabilities/github_mcp");
     expect(resourceLink("capability", "github_mcp", [])).toBeNull();
+  });
+
+  it("links a model by its ref and a provider to the providers screen", () => {
+    expect(resourceLink("model", "openrouter:vendor/m", ["models"])).toBe("/admin/models/openrouter%3Avendor%2Fm");
+    expect(resourceLink("provider", "openrouter", ["models"])).toBe("/admin/models/providers");
+    expect(resourceLink("provider", "openrouter", [])).toBeNull();
   });
 });
 

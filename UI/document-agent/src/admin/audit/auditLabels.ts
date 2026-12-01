@@ -99,10 +99,12 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
 
 export const resourceTypeLabel = (type: string | null) => (type ? labelOf(RESOURCE_TYPE_LABELS, type) : "—");
 
-/** Screens a resource can be opened in. Capabilities and models add theirs in phases 4 and 5. */
+/** Screens a resource can be opened in. */
 const RESOURCE_ROUTES: Record<string, { area: AdminArea; path: (id: string) => string }> = {
-  // The audit log stores the capability's key; the detail route redirects a key to its id
+  // The audit log stores the capability's key / the model's ref; the detail routes redirect them to the id
   capability: { area: "capabilities", path: (key) => `/admin/capabilities/${encodeURIComponent(key)}` },
+  model: { area: "models", path: (ref) => `/admin/models/${encodeURIComponent(ref)}` },
+  provider: { area: "models", path: () => "/admin/models/providers" },
   user: { area: "users", path: (id) => `/admin/users/${encodeURIComponent(id)}` },
   role: { area: "rbac", path: (id) => `/admin/rbac/roles/${encodeURIComponent(id)}` },
 };
