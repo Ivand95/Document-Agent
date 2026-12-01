@@ -11,7 +11,11 @@ export const PROVIDERS: { key: string; label: string }[] = [
 export const providerLabel = (key: string) => PROVIDERS.find((p) => p.key === key)?.label ?? key;
 
 /** USD per million tokens, without trailing zeros (0.4, 0.075) */
-export const formatPrice = (value: number | null) => (value === null ? "—" : String(Number(value.toFixed(4))));
+export const formatPrice = (value: number | null) => {
+  if (value === null) return "—";
+  if (value !== 0 && Math.abs(value) < 0.0001) return "< 0.0001";
+  return String(Number(value.toFixed(4)));
+};
 
 export const formatPricePair = (priceIn: number | null, priceOut: number | null) =>
   `${formatPrice(priceIn)} / ${formatPrice(priceOut)}`;

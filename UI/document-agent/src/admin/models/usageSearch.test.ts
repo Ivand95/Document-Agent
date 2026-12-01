@@ -6,6 +6,10 @@ import { monthLabel, monthOptions, parseUsageSearch, toUsageParams, usageTotals 
 const NOW = new Date("2026-02-15T12:00:00Z");
 
 describe("monthOptions", () => {
+  it("uses UTC months", () => {
+    expect(monthOptions(new Date("2026-03-01T00:30:00+01:00"))[0]).toBe("2026-02");
+  });
+
   it("lists this month and the 11 before it, across the year change", () => {
     const months = monthOptions(NOW);
     expect(months).toHaveLength(12);

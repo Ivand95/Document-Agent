@@ -104,6 +104,9 @@ export interface ModelsQuery {
   offset: number;
 }
 
+/** The backend's max length for the `q` filter */
+export const MAX_QUERY = 100;
+
 const BASE = "/admin/models";
 const providerPath = (key: string) => `${BASE}/providers/${encodeURIComponent(key)}`;
 
@@ -115,12 +118,12 @@ export const updateProvider = (token: string, key: string, enabled: boolean) =>
   http.patch<Pick<Provider, "enabled" | "updated_at" | "updated_by">>(providerPath(key), { enabled }, bearer(token));
 
 export const setProviderKey = (token: string, key: string, apiKey: string) =>
-  http.put<Connection>(`${providerPath(key)}/key`, { api_key: apiKey }, bearer(token));
+  http.put<Connection | null>(`${providerPath(key)}/key`, { api_key: apiKey }, bearer(token));
 
 export const clearProviderKey = (token: string, key: string) => http.delete(`${providerPath(key)}/key`, bearer(token));
 
 export const checkProvider = (token: string, key: string) =>
-  http.post<Connection>(`${providerPath(key)}/check`, {}, bearer(token));
+  http.post<Connection | null>(`${providerPath(key)}/check`, {}, bearer(token));
 
 export const discoverModels = (token: string, key: string) =>
   http.post<ModelDiscoverReport>(`${providerPath(key)}/discover`, {}, bearer(token));
@@ -129,7 +132,8 @@ export const modelsParams = (query: ModelsQuery): Record<string, string | number
   const params: Record<string, string | number | boolean> = { limit: query.limit, offset: query.offset };
   if (query.provider) params.provider = query.provider;
   if (query.enabled !== null) params.enabled = query.enabled;
-  if (query.q.trim()) params.q = query.q.trim();
+  const q = query.q.trim().slice(0, MAX_QUERY);
+  if (q) params.q = q;
   return params;
 };
 

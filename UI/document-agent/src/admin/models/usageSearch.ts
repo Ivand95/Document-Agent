@@ -9,7 +9,7 @@ const monthKey = (date: Date) => `${date.getUTCFullYear()}-${String(date.getUTCM
 export const monthOptions = (now: Date = new Date()): string[] =>
   Array.from({ length: 12 }, (_, i) => monthKey(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1))));
 
-const MONTH_FORMAT = new Intl.DateTimeFormat("es", { month: "long", year: "numeric", timeZone: "UTC" });
+const MONTH_FORMAT = new Intl.DateTimeFormat("es-DO", { month: "long", year: "numeric", timeZone: "UTC" });
 
 export const monthLabel = (month: string) => MONTH_FORMAT.format(new Date(`${month}-01T00:00:00Z`));
 

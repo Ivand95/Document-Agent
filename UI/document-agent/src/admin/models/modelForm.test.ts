@@ -68,6 +68,13 @@ describe("parseAdvancedRouting", () => {
     });
   });
 
+  it("rejects non-finite numbers", () => {
+    expect(parseAdvancedRouting('{"preferred_max_latency": 1e400}')).toEqual({
+      ok: false,
+      error: "preferred_max_latency: tipo no válido.",
+    });
+  });
+
   it("checks types like the backend (a boolean is not a number)", () => {
     expect(parseAdvancedRouting('{"zdr": "yes"}')).toEqual({ ok: false, error: "zdr: tipo no válido." });
     expect(parseAdvancedRouting('{"preferred_min_throughput": true}')).toEqual({
@@ -109,6 +116,16 @@ describe("locks", () => {
 });
 
 describe("buildModelPatch", () => {
+  it("never sends the name of an OpenRouter model (discovery overwrites it)", () => {
+    expect(buildModelPatch(openrouter(), { ...formFromModel(openrouter()), name: "Otro" })).toEqual({ ok: true, patch: {} });
+  });
+
+  it("rejects an OpenAI name over 200 characters", () => {
+    const result = buildModelPatch(model(), { ...formFromModel(model()), name: "x".repeat(201) });
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.errors.name).toBeTruthy();
+  });
+
   it("sends nothing when nothing changed", () => {
     expect(buildModelPatch(model(), formFromModel(model()))).toEqual({ ok: true, patch: {} });
     expect(buildModelPatch(openrouter(), formFromModel(openrouter()))).toEqual({ ok: true, patch: {} });

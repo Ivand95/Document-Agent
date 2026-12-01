@@ -26,7 +26,7 @@ const typeOf = (value: unknown): RoutingType | null => {
   if (Array.isArray(value)) return "list";
   if (typeof value === "boolean") return "bool";
   if (typeof value === "string") return "str";
-  if (typeof value === "number") return "number";
+  if (typeof value === "number" && Number.isFinite(value)) return "number";
   if (value !== null && typeof value === "object") return "object";
   return null;
 };
@@ -151,9 +151,12 @@ export const buildModelPatch = (model: LlmModel, form: ModelForm): PatchResult =
   const errors: ModelFormErrors = {};
   const patch: ModelPatch = {};
 
-  const name = form.name.trim();
-  if (name.length > 200) errors.name = "Máximo 200 caracteres.";
-  else if (name !== model.name) patch.name = name;
+  // Only OpenAI models are renamed here: discovery overwrites OpenRouter names from the provider's list.
+  if (isOpenAI(model)) {
+    const name = form.name.trim();
+    if (name.length > 200) errors.name = "Máximo 200 caracteres.";
+    else if (name !== model.name) patch.name = name;
+  }
 
   if (form.maxDataClass !== model.max_data_class) patch.max_data_class = form.maxDataClass;
 

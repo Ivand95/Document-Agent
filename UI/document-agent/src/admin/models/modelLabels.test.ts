@@ -16,6 +16,8 @@ import {
 describe("formatting", () => {
   it("formats prices per million tokens without trailing zeros", () => {
     expect(formatPrice(null)).toBe("—");
+    expect(formatPrice(0)).toBe("0");
+    expect(formatPrice(0.00004)).toBe("< 0.0001");
     expect(formatPrice(0.4)).toBe("0.4");
     expect(formatPrice(0.075)).toBe("0.075");
     expect(formatPrice(1.60000001)).toBe("1.6");
