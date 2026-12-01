@@ -69,9 +69,14 @@ const ModelDetailPage = ({ id }: { id: string }) => {
       <section className="admin-card">
         {back}
         {byRef.error ? (
-          <p className="admin-msg admin-msg--error">{byRef.error}</p>
+          <p className="admin-msg admin-msg--error" role="alert">
+            {byRef.error}{" "}
+            <Button size="small" onClick={byRef.reload}>
+              Reintentar
+            </Button>
+          </p>
         ) : byRef.data ? (
-          <p className="admin-msg admin-msg--error">Modelo no encontrado.</p>
+          <p className="admin-msg admin-msg--error">Modelo no encontrado: puede haberse eliminado o no estar en la lista permitida.</p>
         ) : (
           <div className="admin-center">
             <CircularProgress size={24} />

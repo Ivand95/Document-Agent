@@ -40,6 +40,10 @@
   font-size: 0.875rem;
 }
 
+.admin-usage-totals--loading {
+  opacity: 0.5;
+}
+
 .admin-usage-totals {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));

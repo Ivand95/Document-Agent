@@ -19,7 +19,8 @@ export const UsagePage = () => {
   const [shown, setShown] = useState(usage.data);
   if (usage.data && usage.data !== shown) setShown(usage.data);
   const loading = usage.data === null && usage.error === null;
-  const rows = shown?.rows ?? null;
+  const report = shown && shown.group_by === search.groupBy ? shown : null;
+  const rows = report?.rows ?? null;
   const totals = rows ? usageTotals(rows) : null;
 
   const update = (patch: Partial<UsageSearch>) =>
@@ -96,7 +97,7 @@ export const UsagePage = () => {
         </div>
       </div>
       {totals && (
-        <div className="admin-usage-totals">
+        <div className={`admin-usage-totals${loading ? " admin-usage-totals--loading" : ""}`}>
           <div className="admin-usage-total">
             <strong>{formatCost(totals.cost)}</strong>
             <span>Coste total</span>
