@@ -1,0 +1,69 @@
+/* src/admin/models/models.css */
+.admin-model-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-model-name code,
+.admin-model-head code {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.admin-model-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.admin-model-fields {
+  display: grid;
+  gap: 4px;
+  max-width: 560px;
+}
+
+.admin-model-readonly {
+  margin: 4px 0 8px;
+  font-size: 0.875rem;
+}
+
+.admin-model-risk {
+  border-left: 3px solid var(--chat-accent);
+  padding: 8px 12px;
+  margin: 8px 0;
+}
+
+.admin-provider-line {
+  margin: 8px 0 0;
+  font-size: 0.875rem;
+}
+
+.admin-usage-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.admin-usage-total {
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius-sm);
+  padding: 10px 12px;
+}
+
+.admin-usage-total strong {
+  display: block;
+  font-size: 1.25rem;
+}
+
+.admin-usage-total span {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.admin-col-num {
+  text-align: right;
+  white-space: nowrap;
+}
