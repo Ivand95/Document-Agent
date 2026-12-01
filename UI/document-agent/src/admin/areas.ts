@@ -42,6 +42,7 @@ export const IMPLEMENTED: ReadonlySet<AdminArea> = new Set<AdminArea>([
   "rbac",
   "capabilities",
   "models",
+  "prompt_tools",
 ]);
 
 export const visibleAreas = (

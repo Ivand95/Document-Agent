@@ -34,6 +34,13 @@ const ModelsList = lazy(() => import('./admin/models/ModelsList').then((m) => ({
 const ProvidersPage = lazy(() => import('./admin/models/ProvidersPage').then((m) => ({ default: m.ProvidersPage })))
 const UsagePage = lazy(() => import('./admin/models/UsagePage').then((m) => ({ default: m.UsagePage })))
 const ModelDetail = lazy(() => import('./admin/models/ModelDetail').then((m) => ({ default: m.ModelDetail })))
+const PromptToolsList = lazy(() =>
+  import('./admin/prompt-tools/PromptToolsList').then((m) => ({ default: m.PromptToolsList })),
+)
+const PromptToolNew = lazy(() => import('./admin/prompt-tools/PromptToolNew').then((m) => ({ default: m.PromptToolNew })))
+const PromptToolDetail = lazy(() =>
+  import('./admin/prompt-tools/PromptToolDetail').then((m) => ({ default: m.PromptToolDetail })),
+)
 
 const STORAGE_KEY = 'document-agent-user'
 const EMPTY_USER: UserInfo = { access_token: '', name: '', email: '', department: '' }
@@ -192,6 +199,30 @@ function App() {
               <Route path="usage" element={<UsagePage />} />
               <Route path=":id" element={<ModelDetail />} />
             </Route>
+            <Route
+              path="prompt-tools"
+              element={
+                <RequireArea area="prompt_tools">
+                  <PromptToolsList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="prompt-tools/new"
+              element={
+                <RequireArea area="prompt_tools">
+                  <PromptToolNew />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="prompt-tools/:id"
+              element={
+                <RequireArea area="prompt_tools">
+                  <PromptToolDetail />
+                </RequireArea>
+              }
+            />
             <Route path="*" element={<AdminIndex />} />
           </Route>
         </Routes>
