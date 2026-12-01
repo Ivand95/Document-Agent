@@ -1,5 +1,5 @@
 // src/admin/models/ModelGeneralTab.tsx
-import { Button } from "@mui/material";
+import { Button, Switch } from "@mui/material";
 import { useId, useState, type ReactNode } from "react";
 import type { DataClass } from "../../utils/api/capabilities";
 import { updateModel, type LlmModel } from "../../utils/api/models";
@@ -61,7 +61,8 @@ export const ModelGeneralTab = ({ model, onSaved }: ModelGeneralTabProps) => {
     className: "admin-input",
     disabled: busy,
     "aria-invalid": !!errors[name],
-    "aria-describedby": errors[name] ? `${base}-${name}-msg` : undefined,
+    // maxDataClass always renders a hint; the other fields only render the span on error
+    "aria-describedby": errors[name] || name === "maxDataClass" ? `${base}-${name}-msg` : undefined,
   });
 
   const save = async () => {
@@ -173,13 +174,12 @@ export const ModelGeneralTab = ({ model, onSaved }: ModelGeneralTabProps) => {
             </p>
             <div className="admin-model-risk">
               <div className="admin-check">
-                <input
-                  id={`${base}-collection`}
-                  type="checkbox"
-                  role="switch"
+                <Switch
+                  size="small"
+                  className="admin-toggle"
                   checked={form.dataCollection}
                   disabled={busy || (collection !== null && !form.dataCollection)}
-                  aria-describedby={`${base}-collection-msg`}
+                  slotProps={{ input: { id: `${base}-collection`, "aria-describedby": `${base}-collection-msg` } }}
                   onChange={(e) => change({ dataCollection: e.target.checked })}
                 />
                 <label htmlFor={`${base}-collection`}>

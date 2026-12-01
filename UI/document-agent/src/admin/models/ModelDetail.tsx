@@ -117,7 +117,10 @@ const ModelDetailPage = ({ id }: { id: string }) => {
       const { data } = await updateModel(token, model.id, { enabled });
       // null: the row was deleted meanwhile
       if (data) detail.setData(data);
-      else detail.reload();
+      else {
+        setError("El modelo ya no existe.");
+        return false;
+      }
       return true;
     } catch (e) {
       setError(apiErrorMessage(e));
@@ -126,6 +129,7 @@ const ModelDetailPage = ({ id }: { id: string }) => {
   };
 
   const remove = async () => {
+    setError(null);
     setDeleting(true);
     try {
       await deleteModel(token, model.id);
