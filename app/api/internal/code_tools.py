@@ -8,7 +8,7 @@ budget and usage apply. The provider keys stay in the app.
 import asyncio
 import json
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 
 from capabilities import registry
 from capabilities.code_tools import run_tokens
@@ -25,12 +25,16 @@ STATUS = {"denied": 403, "data_class": 403, "disabled": 403, "not_found": 403, "
           "budget": 429, "unavailable": 503, "failed": 502}
 
 
-@router.post("/internal/code-tools/llm")
-async def code_tool_llm(request: CodeToolLLMRequest, authorization: str | None = Header(None)):
+def run_claims(authorization: str | None = Header(None)) -> dict:
+    """A dependency, so a call without a valid run token gets 401 before its body is even validated."""
     try:
-        claims = run_tokens.verify((authorization or "").removeprefix("Bearer "))
+        return run_tokens.verify((authorization or "").removeprefix("Bearer "))
     except run_tokens.JWTError:
         raise HTTPException(status_code=401, detail="Token de ejecución no válido.") from None
+
+
+@router.post("/internal/code-tools/llm")
+async def code_tool_llm(request: CodeToolLLMRequest, claims: dict = Depends(run_claims)):
     access = await asyncio.to_thread(rbac.access_for, claims["sub"])
     capability = (await asyncio.to_thread(registry.snapshot)).get(claims["cap"])
     if (access is None or not access.active or capability is None or not capability.enabled

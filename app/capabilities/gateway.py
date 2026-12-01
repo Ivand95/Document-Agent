@@ -280,6 +280,20 @@ def _secret_reader(capability: Capability):
     return read
 
 
+def _all_secrets(capability: Capability):
+    def read() -> list[tuple[str, dict]]:
+        found = []
+        for connection in registry.list_connections(capability.id):
+            if connection["status"] == "disabled":
+                continue
+            secret = registry.read_secret(connection["id"])
+            if secret is not None:
+                found.append((connection["name"], secret))
+        return found
+
+    return read
+
+
 def _as_text(output) -> str:
     if isinstance(output, str):
         return output
@@ -326,7 +340,8 @@ async def call(access: Access, claims: dict, capability_key: str, operation: str
         timeout = limits.get("timeout_seconds") or capability.config.get("timeout_seconds") or DEFAULT_TIMEOUT_SECONDS
         ctx = native.ToolContext(user_id=access.user_id, capability_key=capability_key, operation=operation,
                                  config=capability.config, limits=limits, secret=_secret_reader(capability),
-                                 access=access, input_data_class=input_data_class)
+                                 access=access, input_data_class=input_data_class,
+                                 secrets=_all_secrets(capability))
         try:
             output = await asyncio.wait_for(executor(capability, op, args, ctx), timeout=timeout)
         except asyncio.TimeoutError:

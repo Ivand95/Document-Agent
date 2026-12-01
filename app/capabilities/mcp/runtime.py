@@ -9,7 +9,8 @@ A call (after the gateway's RBAC, whitelist, read-only and argument checks):
      refused whole if it carries text aimed at steering the model (prompt_safety, strong patterns).
 The gateway then caps its size, wraps it as untrusted data and audits the call.
 
-Discovery copies tools/list into capability_operations. New tools start disabled and not read-only. A
+Discovery copies tools/list into capability_operations. New tools start disabled and not read-only,
+except those the capability's guard classifies as reads (e.g. Meta's, integrations/meta/mcp_guard.py). A
 whitelisted tool whose description or schema changed upstream is disabled until an admin looks at it
 again (a changed description can carry new instructions), and so is one the server stopped listing.
 """
@@ -191,8 +192,9 @@ def sync_operations(capability_row: dict, tools: list, by: str) -> dict:
     """Copies the listed tools into the whitelist (see the module docstring). Returns a report; the
     server's read-only/destructive hints are reported for the admin, never trusted."""
     current = {o["operation"]: o for o in registry.list_operations(capability_row["id"])}
-    report = {"found": len(tools), "added": [], "changed": [], "disabled": [], "missing": [], "skipped": [],
-              "hints": {}}
+    report = {"found": len(tools), "added": [], "read_only": [], "changed": [], "disabled": [], "missing": [],
+              "skipped": [], "hints": {}}
+    guard = (capability_row.get("config") or {}).get("guard")
     listed = set()
     for tool in tools:
         name = tool.name
@@ -210,8 +212,11 @@ def sync_operations(capability_row: dict, tools: list, by: str) -> dict:
             report["hints"][name] = _hints(tool)
         existing = current.get(name)
         if existing is None:
-            registry.add_operation(capability_row["id"], name, description, schema, {}, False, by)
+            read_only = guards.classify(guard, name)
+            registry.add_operation(capability_row["id"], name, description, schema, {}, read_only, by)
             report["added"].append(name)
+            if read_only:
+                report["read_only"].append(name)
         elif existing.get("description") != description or existing.get("arg_schema") != schema:
             changes = {"description": description, "arg_schema": schema}
             if existing.get("enabled"):

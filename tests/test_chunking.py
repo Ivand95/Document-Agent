@@ -109,7 +109,7 @@ class FakeEmbeddings:
 class EmbeddingBatchTest(unittest.TestCase):
     def service(self, fake):
         svc = object.__new__(config.EmbeddingService)
-        svc.service, svc.client = "openai", SimpleNamespace(embeddings=fake)
+        svc.service, svc.model, svc.client = "openai", "test-embedding", SimpleNamespace(embeddings=fake)
         return svc
 
     def test_batches_and_keeps_order(self):

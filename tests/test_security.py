@@ -66,6 +66,7 @@ class SettingsTest(EnvTestCase):
 
     def test_valid_production_settings_pass(self):
         self.env(APP_ENV="production", JWT_SECRET_KEY=STRONG_SECRET, FRONTEND_URL=f"{FRONT}/, https://b.example.com")
+        self.unset("CAPABILITY_SECRET_KEY")  # whatever the machine's .env holds; its checks are tested apart
         security.validate_settings()
         self.assertEqual(security.frontend_origins(), [FRONT, "https://b.example.com"])
 

@@ -107,6 +107,28 @@ whose description or schema changes upstream is disabled again. In a chat, users
 servers they were given for that conversation (`GET /me/mcps`; WebSocket frames `{"type": "mcps"}` and
 `{"type": "mcp_toggle", "key": ..., "enabled": false}`; `disabled_mcps` in `POST /chat`).
 
+### Meta Ads (read-only)
+
+Meta comes as the native tool `meta_ads`: account and campaign listings, account summaries, campaign,
+ad set and ad statistics with breakdowns, and period comparisons from the Marketing API Insights endpoint
+(GET requests only). Periods are resolved in America/Santo_Domingo (`REPORTS_TZ`).
+
+1. In each Business Manager, the app owner creates a **system user with the Employee role**, assigns it
+   the ad accounts, and generates a token for the company's Meta app with `ads_read` and
+   `business_management` only (no `ads_management`). Admin-role system users don't work with Meta's MCP,
+   and with a read-only token Meta itself refuses writes.
+2. At `/admin/capabilities`, add one connection per Business Manager to `meta_ads` (`auth_type` `token`,
+   secret `{"token": "..."}`, plus `"app_secret"` if the app requires app secret proof). Check it from the
+   panel: it reports how many ad accounts the token reads.
+3. Enable the tool and the operations you want, and grant `use` on `meta_ads` in the matrix. Every ad
+   account the tokens read is available; config `ad_accounts` narrows that list if needed. The data class
+   is `internal` (ad performance, no member data).
+
+Meta's hosted Ads MCP (`https://mcp.facebook.com/ads`) can be added too, as an MCP capability with config
+`{"url": "https://mcp.facebook.com/ads", "guard": "meta_ads"}` and a token connection (the same kind of
+token, plus the `ads_mcp_management` permission). Discovery then marks Meta's read tools read-only, and the
+guard refuses every other tool, even one enabled by mistake (`integrations/meta/mcp_guard.py`).
+
 ### CLI tools
 
 A CLI capability (kind `cli`) is an executable in `CAPABILITY_BIN_DIR` (config `executable`: a name,
@@ -152,6 +174,10 @@ The console uses the old department rule for document categories (CLI_DEPARTMENT
 ## Running tests:
 
 ```bash
-$ uv run pytest
+$ APP_ENV=test uv run pytest tests -q
 ```
+
+pytest is in the `dev` dependency group, which `uv sync` and `uv run` install by default. Add
+`--continue-on-collection-errors` to keep going past a test file that can't be imported (e.g. docling
+missing on this machine).
 

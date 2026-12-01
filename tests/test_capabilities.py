@@ -228,7 +228,8 @@ class SyncTest(RegistryCase):
         self.assertFalse(self.cap["enabled"])
         self.assertEqual(self.cap["kind"], "tool")
         self.assertEqual(self.cap["data_class"], "internal")
-        ops = {o["operation"]: o for o in self.rbac.db.tables["capability_operations"]}
+        ops = {o["operation"]: o for o in self.rbac.db.tables["capability_operations"]
+               if o["capability_id"] == self.cap["id"]}
         self.assertEqual(set(ops), {"echo", "slow", "boom", "big", "peek", "write"})
         self.assertFalse(any(o["enabled"] for o in ops.values()))
         self.assertFalse(ops["write"]["read_only"])
@@ -244,12 +245,13 @@ class SyncTest(RegistryCase):
         native.unregister("demo_tool")
         native.register(trimmed)
         report = registry.sync_native_tools()
-        self.assertEqual(report["updated"], ["demo_tool"])
+        self.assertIn("demo_tool", report["updated"])
         cap = self.row("capabilities", key="demo_tool")
         self.assertTrue(cap["enabled"])
         self.assertEqual(cap["data_class"], "sensitive")
         self.assertEqual(cap["version"], 2)
-        ops = {o["operation"]: o for o in self.rbac.db.tables["capability_operations"]}
+        ops = {o["operation"]: o for o in self.rbac.db.tables["capability_operations"]
+               if o["capability_id"] == self.cap["id"]}
         self.assertEqual(set(ops), {"echo", "new_op"})
         self.assertTrue(ops["echo"]["enabled"])
         self.assertEqual(ops["echo"]["description"], "Nuevo texto")
@@ -267,7 +269,7 @@ class SyncTest(RegistryCase):
         registry.create_capability("demo_tool", "cli", "CLI", "", "read", "sensitive", {"executable": "x"}, "t")
         native.register(DEMO)
         report = registry.sync_native_tools()
-        self.assertEqual(report["added"], [])
+        self.assertNotIn("demo_tool", report["added"])
         self.assertEqual(self.row("capabilities", key="demo_tool")["kind"], "cli")
 
 
@@ -434,7 +436,7 @@ class AdminApiTest(RegistryCase):
         self.assertEqual(self.rbac.audit[-1][:2], ("capability.create", "capability"))
         self.assertEqual(self.create().status_code, 409)
         listed = {c["key"]: c for c in self.client.get("/admin/capabilities", headers=self.admin).json()["capabilities"]}
-        self.assertEqual(set(listed), {"ads", "demo_tool"})
+        self.assertEqual(set(listed) - {"meta_ads"}, {"ads", "demo_tool"})  # meta_ads ships with the app
         self.assertEqual(listed["demo_tool"]["operations_total"], 6)
 
     def test_bad_input(self):

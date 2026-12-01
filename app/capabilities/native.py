@@ -38,6 +38,9 @@ class ToolContext:
     secret: Callable[[str | None], dict]
     access: Any = None  # the caller's rbac.model.Access (prompt tools check the model with it)
     input_data_class: str = "sensitive"  # the most restricted class of data in the arguments
+    # [(connection name, decrypted secret)] of every connection that isn't disabled and has a secret: for
+    # tools that use several accounts at once (Meta: one token per Business Manager)
+    secrets: Callable[[], list[tuple[str, dict]]] = lambda: []
 
 
 @dataclass(frozen=True)
