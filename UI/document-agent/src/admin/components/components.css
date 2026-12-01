@@ -346,3 +346,31 @@
   color: var(--chat-text);
   border-color: var(--chat-border);
 }
+
+.admin-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.admin-filters .admin-input {
+  width: auto;
+  min-width: 220px;
+}
+
+.admin-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 0.875rem;
+}
+
+.admin-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--chat-accent);
+}

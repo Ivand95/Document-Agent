@@ -29,6 +29,8 @@ export const ProvidersPage = () => {
   const providers = useProviders();
   const [keyDialog, setKeyDialog] = useState<Provider | null>(null);
   const [confirmClear, setConfirmClear] = useState<Provider | null>(null);
+  /** The last provider asked to clear, kept after the dialog closes so its text stays while it fades out */
+  const [lastClear, setLastClear] = useState<Provider | null>(null);
   const [clearing, setClearing] = useState(false);
   const [busy, setBusy] = useState<Record<string, Busy | undefined>>({});
   const [messages, setMessages] = useState<Record<string, CardMessage | undefined>>({});
@@ -66,7 +68,9 @@ export const ProvidersPage = () => {
           p.key === provider.key ? { ...p, enabled: data.enabled, updated_at: data.updated_at, updated_by: data.updated_by } : p,
         ),
       }));
-      setMessage(provider.key, undefined);
+      setMessages((current) =>
+        current[provider.key]?.tone === "error" ? { ...current, [provider.key]: undefined } : current,
+      );
       return true;
     } catch (e) {
       setMessage(provider.key, { tone: "error", text: apiErrorMessage(e) });
@@ -79,7 +83,13 @@ export const ProvidersPage = () => {
     setMessage(provider.key, undefined);
     try {
       if (action === "check") {
-        await checkProvider(token, provider.key);
+        const { data } = await checkProvider(token, provider.key);
+        if (data) {
+          providers.setData((current) => ({
+            ...current,
+            providers: current.providers.map((p) => (p.key === provider.key ? { ...p, connection: data } : p)),
+          }));
+        }
         providers.reload();
       } else {
         const { data } = await discoverModels(token, provider.key);
@@ -178,7 +188,10 @@ export const ProvidersPage = () => {
                     {provider.has_key ? "Cambiar clave" : "Guardar clave"}
                   </Button>
                   {provider.has_key && (
-                    <Button size="small" color="error" onClick={() => setConfirmClear(provider)}>
+                    <Button size="small" color="error" onClick={() => {
+                        setLastClear(provider);
+                        setConfirmClear(provider);
+                      }}>
                       Borrar clave
                     </Button>
                   )}
@@ -222,7 +235,7 @@ export const ProvidersPage = () => {
       <ConfirmDialog
         open={confirmClear !== null}
         title="¿Borrar la clave?"
-        message={`Sin clave, ${confirmClear?.name ?? "el proveedor"} no podrá hacer llamadas.`}
+        message={`Sin clave, ${lastClear?.name ?? "el proveedor"} no podrá hacer llamadas.`}
         confirmLabel="Borrar"
         destructive
         busy={clearing}

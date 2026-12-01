@@ -45,7 +45,7 @@ export const AddModelDialog = ({ open, onCancel, onCreated }: AddModelDialogProp
       inputMode={inputMode}
       disabled={busy}
       aria-invalid={!!errors[name]}
-      aria-describedby={errors[name] ? `${base}-${name}-msg` : undefined}
+      aria-describedby={`${base}-${name}-msg`}
       onChange={(event) => change({ [name]: event.target.value } as Partial<NewModelForm>)}
     />
   );

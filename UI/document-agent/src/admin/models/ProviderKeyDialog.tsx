@@ -66,11 +66,13 @@ export const ProviderKeyDialog = ({ provider, onCancel, onSaved }: ProviderKeyDi
             value={value}
             disabled={busy}
             maxLength={500}
+            aria-invalid={!!error}
+            aria-describedby={error ? `${inputId}-msg` : undefined}
             onChange={(event) => setValue(event.target.value)}
           />
         </div>
         {error && (
-          <p className="admin-msg admin-msg--error" role="alert">
+          <p id={`${inputId}-msg`} className="admin-msg admin-msg--error" role="alert">
             {error}
           </p>
         )}

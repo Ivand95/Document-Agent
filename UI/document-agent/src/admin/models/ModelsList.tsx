@@ -22,6 +22,11 @@ export const ModelsList = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const search = parseModelsSearch(searchParams);
   const list = useModelList(toModelsQuery(search));
+  // Keep the previous rows (dimmed) while the next page loads
+  const [shown, setShown] = useState(list.data);
+  if (list.data && list.data !== shown) setShown(list.data);
+  const loading = list.data === null && list.error === null;
+  /** What the user is typing; null: the input shows the committed q. Kept after a commit until blur. */
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dialog, setDialog] = useState({ open: false, key: 0 });
@@ -29,23 +34,42 @@ export const ModelsList = () => {
 
   useEffect(() => () => clearTimeout(searchTimer.current), []);
 
-  const update = (patch: Partial<ModelsSearch>) =>
-    setSearchParams((current) => toSearchParams({ ...parseModelsSearch(current), page: 1, ...patch }), { replace: true });
+  /** Built from this render's params: RR's functional setSearchParams would get the params of the render
+   * that created the callback. Folds in a search still being typed. */
+  const update = (patch: Partial<ModelsSearch>, { keepDraft = false }: { keepDraft?: boolean } = {}) => {
+    clearTimeout(searchTimer.current);
+    const pendingQ = draft !== null ? { q: draft } : {};
+    if (draft !== null && !keepDraft) setDraft(null);
+    setSearchParams(toSearchParams({ ...search, page: 1, ...pendingQ, ...patch }), { replace: true });
+  };
+
+  // The timer and the response call the latest render's update
+  const latestUpdate = useRef(update);
+  useEffect(() => {
+    latestUpdate.current = update;
+  });
+
+  useEffect(() => {
+    if (list.data && list.data.models.length === 0 && search.page > 1 && list.data.total > 0) {
+      latestUpdate.current({ page: Math.ceil(list.data.total / PAGE_SIZE) });
+    }
+  }, [list.data, search.page]);
 
   const onSearchChange = (value: string) => {
     setDraft(value);
     clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => {
-      update({ q: value });
-      setDraft(null);
-    }, SEARCH_DELAY_MS);
+    searchTimer.current = setTimeout(() => latestUpdate.current({}, { keepDraft: true }), SEARCH_DELAY_MS);
   };
 
   const toggle = async (row: LlmModel, enabled: boolean) => {
     setError(null);
     try {
       const { data } = await updateModel(token, row.id, { enabled });
-      list.setData((current) => ({ ...current, models: current.models.map((m) => (m.id === row.id ? data : m)) }));
+      if (data) {
+        list.setData((current) => ({ ...current, models: current.models.map((m) => (m.id === row.id ? data : m)) }));
+      } else {
+        list.reload();
+      }
       return true;
     } catch (e) {
       setError(`${row.name || row.ref}: ${apiErrorMessage(e)}`);
@@ -144,6 +168,7 @@ export const ModelsList = () => {
           maxLength={MAX_QUERY}
           value={draft ?? search.q}
           onChange={(event) => onSearchChange(event.target.value)}
+          onBlur={() => setDraft(null)}
         />
       </div>
       {error && (
@@ -154,7 +179,8 @@ export const ModelsList = () => {
       <DataTable
         caption="Modelos permitidos"
         columns={columns}
-        rows={list.data?.models ?? null}
+        rows={shown?.models ?? null}
+        loading={loading}
         rowKey={(row) => row.id}
         error={list.error}
         onRetry={list.reload}
@@ -162,7 +188,7 @@ export const ModelsList = () => {
         pagination={{
           offset: (search.page - 1) * PAGE_SIZE,
           limit: PAGE_SIZE,
-          total: list.data?.total,
+          total: shown?.total,
           onChange: (offset) => update({ page: offset / PAGE_SIZE + 1 }),
         }}
       />

@@ -45,21 +45,6 @@
   padding-left: 18px;
 }
 
-.admin-check {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-  font-size: 0.875rem;
-}
-
-.admin-check input {
-  width: 16px;
-  height: 16px;
-  accent-color: var(--chat-accent);
-}
-
 .admin-secret-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
