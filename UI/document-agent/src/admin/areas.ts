@@ -41,6 +41,7 @@ export const IMPLEMENTED: ReadonlySet<AdminArea> = new Set<AdminArea>([
   "audit",
   "rbac",
   "capabilities",
+  "models",
 ]);
 
 export const visibleAreas = (

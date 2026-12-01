@@ -29,6 +29,11 @@ const CapabilitiesList = lazy(() =>
 const CapabilityDetail = lazy(() =>
   import('./admin/capabilities/CapabilityDetail').then((m) => ({ default: m.CapabilityDetail })),
 )
+const ModelsLayout = lazy(() => import('./admin/models/ModelsLayout').then((m) => ({ default: m.ModelsLayout })))
+const ModelsList = lazy(() => import('./admin/models/ModelsList').then((m) => ({ default: m.ModelsList })))
+const ProvidersPage = lazy(() => import('./admin/models/ProvidersPage').then((m) => ({ default: m.ProvidersPage })))
+const UsagePage = lazy(() => import('./admin/models/UsagePage').then((m) => ({ default: m.UsagePage })))
+const ModelDetail = lazy(() => import('./admin/models/ModelDetail').then((m) => ({ default: m.ModelDetail })))
 
 const STORAGE_KEY = 'document-agent-user'
 const EMPTY_USER: UserInfo = { access_token: '', name: '', email: '', department: '' }
@@ -174,6 +179,19 @@ function App() {
                 </RequireArea>
               }
             />
+            <Route
+              path="models"
+              element={
+                <RequireArea area="models">
+                  <ModelsLayout />
+                </RequireArea>
+              }
+            >
+              <Route index element={<ModelsList />} />
+              <Route path="providers" element={<ProvidersPage />} />
+              <Route path="usage" element={<UsagePage />} />
+              <Route path=":id" element={<ModelDetail />} />
+            </Route>
             <Route path="*" element={<AdminIndex />} />
           </Route>
         </Routes>

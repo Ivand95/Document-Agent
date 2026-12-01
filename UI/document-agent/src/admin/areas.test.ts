@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { firstAreaPath, scopeLabel, visibleAreas, visibleGroups, type AdminArea } from "./areas";
+import { IMPLEMENTED, firstAreaPath, scopeLabel, visibleAreas, visibleGroups, type AdminArea } from "./areas";
 
 const ALL: ReadonlySet<AdminArea> = new Set<AdminArea>([
   "users", "rbac", "audit", "capabilities", "prompt_tools", "models", "ingestion",
 ]);
 
 describe("visibleAreas", () => {
+  it("shows the Modelos area in this build", () => {
+    expect(IMPLEMENTED.has("models")).toBe(true);
+    expect(visibleAreas(["models"]).map((a) => a.path)).toEqual(["models"]);
+  });
+
   it("keeps only areas that are both granted and implemented, in sidebar order", () => {
     const implemented = new Set<AdminArea>(["ingestion", "users"]);
     expect(visibleAreas(["ingestion", "rbac", "users"], implemented).map((a) => a.id)).toEqual([
