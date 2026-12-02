@@ -23,6 +23,7 @@ from postgrest.exceptions import APIError
 from api.deps import get_access, require
 from capabilities import cli_runner  # noqa: F401  (registers the CLI executor and health check)
 from capabilities.code_tools import service as _code_tools  # noqa: F401  (registers the code tool executor)
+from capabilities.skills import service as _skills  # noqa: F401  (registers the skill config validator)
 from capabilities import health, native, prompt_tools, registry, secrets
 from capabilities.gateway import CapabilityError
 from capabilities.mcp import oauth
@@ -177,6 +178,9 @@ def update_endpoint(
     if changes.get("enabled") and capability["kind"] == "code_tool" \
             and not (capability.get("config") or {}).get("active_version_id"):
         raise HTTPException(status_code=409, detail="La herramienta no tiene una versión aprobada.")
+    if changes.get("enabled") and capability["kind"] == "skill" \
+            and not (capability.get("config") or {}).get("active_version_id"):
+        raise HTTPException(status_code=409, detail="El skill no tiene una versión activa.")
     if changes.get("enabled") and not capability["enabled"] and capability["kind"] == "prompt_tool":
         try:
             prompt_tools.ready_to_enable(capability)

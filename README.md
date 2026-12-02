@@ -214,6 +214,49 @@ disabled and can be enabled only after a successful test run (`POST /admin/promp
 its current version; changing its content needs it disabled and makes a new version. Users need `use`
 on the tool (resource type `capability`) and on its model.
 
+### Skills
+
+A skill (WP13) is a package of instructions and resources that teaches the agent a procedure, in
+Anthropic's format: a folder with `SKILL.md` (YAML frontmatter `name`, `description`, optional `title`,
+`required_capabilities`, `output_formats`, `model`, then the instructions in Markdown) plus templates,
+saved queries and references (text files, and xlsx/docx/pptx/pdf/images/fonts as binary templates). Skills
+never contain code: scripts, executables, macro-enabled Office files, links and hidden files are refused.
+
+Tool admins (role `tool_admin`, admin area `skills`; migration 0014) upload a zip at
+`POST /admin/skills/upload`. The first upload creates the skill disabled, with that version active; later
+uploads are new versions activated with `POST /admin/skills/versions/{id}/activate` (also how an earlier
+version is restored; `POST /admin/skills/{id}/rollback` takes a version number). Every required capability
+must exist, and the skill's data class is the most restricted of theirs (at least `internal`). Enable the
+skill in `/admin/capabilities` and grant it like any capability (resource type `capability`, action `use`).
+Skills in `app/capabilities/skills/builtin/<folder>/` are synced at start-up (none ship yet).
+
+A user sees a skill (`GET /me/skills`, and the agent's prompt) only when it is enabled and granted and
+every required capability is one they can already call: a skill never grants access. Agents (WP12) get
+`load_skill` and `read_skill_file` from `capabilities/skills/runtime.py`; loading is checked again and
+audited.
+
+## Report agent
+
+`/ws/chat/reports` (same protocol as `/ws/chat`) answers report requests with the tools the user may
+already call. It needs `use` on the agent `reports` (only `super_admin` has it by default: grant it in the
+permission matrix) and on its model, `REPORTS_AGENT_MODEL` (default `openai:<CHAT_MODEL>`), which must be
+in the model allowlist with tools and JSON schema support. A skill's own `model` replaces it when the user
+may use that model.
+
+Each request: guard → plan (period, metrics, format, a skill that fits, or one clarifying question) →
+tool-calling loop over only the user's tools (gateway checks, models never see tools above their data
+class) → verify (every figure must appear in the tool output it cites; every query must cover the period
+asked for; one correction round, then anything unverified is flagged in the answer) → render → answer with
+sources (tool, operation and period of each output). Tool outputs stay in the API's memory for an hour
+under a `result_id`; the model sees a preview. While it works the socket sends
+`{"type": "progress", "stage", "content"}` frames; the answer adds `sources`, `unverified`, `file`,
+`format` and `skill`. No attachments in this chat.
+
+Limits per role, in the constraints of the `use` permission on the agent: `reports_per_hour` (default 30,
+counted per API process) and `max_tool_calls` (default 12, at most 40). Rows are limited per tool
+(`max_rows` on the capability permission). Files (xlsx, pdf...) come with WP11: until a renderer is
+registered in `agents/reports/render.py`, reports are answered in the chat.
+
 ## Running Agent in the console:
 
 ```bash

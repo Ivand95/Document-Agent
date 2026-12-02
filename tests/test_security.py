@@ -397,7 +397,7 @@ class WebSocketSecurityTest(EnvTestCase):
 
         good = json.dumps({"type": "auth", "token": security.create_access_token(self.claims)})
         for frame in (good, "not an auth frame"):
-            asyncio.run(chat.chat_socket(GoneSocket(frame), lambda: self.graph, audio=False))
+            asyncio.run(chat.chat_socket(GoneSocket(frame), lambda: self.graph, "documents"))
         self.assertEqual(self.graph.calls, [])
 
     def test_first_frame_must_be_an_auth_frame(self):

@@ -23,6 +23,7 @@ from core import security  # noqa: E402
 from rbac import service  # noqa: E402
 from users import service as users_service  # noqa: E402
 from capabilities.code_tools import service as code_tools_service  # noqa: E402
+from capabilities.skills import service as skills_service  # noqa: E402
 from rbac.model import Grant, Mapping, Policy, Role, Rule, Subject  # noqa: E402
 
 from fake_postgrest import FakeDB  # noqa: E402
@@ -36,7 +37,7 @@ MANAGER_ASSIGNABLE_SEED = re.compile(r"set manager_assignable = true where key i
 ROLES_SEED = re.compile(r"insert into @@schema@@\.roles \(key, name, description, is_system\) values(.*?)on conflict", re.S)
 
 # Every registry reads an empty in-memory database unless a test installs FakeRBAC with its own
-registry._db = model_registry._db = model_usage._db = code_tools_service._db = FakeDB()
+registry._db = model_registry._db = model_usage._db = code_tools_service._db = skills_service._db = FakeDB()
 model_usage.SYNCHRONOUS = True
 NAMESPACE = uuid.UUID("6f1c1d1e-0000-4000-8000-000000000005")
 
@@ -211,7 +212,8 @@ class FakeRBAC:
 
         patchers = [mock.patch.object(service, n, getattr(self, n)) for n in ("load_policy", "load_subject")]
         patchers.append(mock.patch.object(audit, "record", self.record))
-        for module in (registry, model_registry, model_usage, users_service, service, code_tools_service):
+        for module in (registry, model_registry, model_usage, users_service, service, code_tools_service,
+                       skills_service):
             patchers.append(mock.patch.object(module, "_db", self.db))
         for patcher in patchers:
             patcher.start()

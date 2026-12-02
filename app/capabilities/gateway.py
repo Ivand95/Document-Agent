@@ -45,6 +45,7 @@ log = logging.getLogger("capabilities")
 
 DEFAULT_TIMEOUT_SECONDS = int(os.getenv("CAPABILITY_TIMEOUT_SECONDS", "30"))
 DEFAULT_MAX_OUTPUT_CHARS = int(os.getenv("CAPABILITY_MAX_OUTPUT_CHARS", "50000"))
+MAX_FULL_OUTPUT_CHARS = 2_000_000
 AUDIT_ARG_CHARS = 500  # longer argument values are cut in the audit log
 AUDIT_ARGS_TOTAL_CHARS = 4000
 PRIVATE = "x-private"  # an argument schema property with "x-private": true is never written to the audit log
@@ -115,6 +116,9 @@ class CallResult:
     output_chars: int
     truncated: bool
     duration_ms: int
+    # The whole output as text, unwrapped and before the cut (capped at MAX_FULL_OUTPUT_CHARS): for callers
+    # that keep it server side (the report agent's result_id) and never send it to a model as is
+    full_text: str = ""
 
 
 @dataclass(frozen=True)
@@ -352,7 +356,7 @@ async def call(access: Access, claims: dict, capability_key: str, operation: str
             log.exception("Capability %s.%s failed", capability_key, operation)
             raise CapabilityError("failed", type(e).__name__) from None
 
-        text = _as_text(output)
+        text = full_text = _as_text(output)[:MAX_FULL_OUTPUT_CHARS]
         max_chars = limits.get("max_output_chars") or DEFAULT_MAX_OUTPUT_CHARS
         truncated = len(text) > max_chars
         if truncated:
@@ -363,7 +367,8 @@ async def call(access: Access, claims: dict, capability_key: str, operation: str
         duration = int((time.monotonic() - started) * 1000)
         details.update({"duration_ms": duration, "output_chars": len(text), "truncated": truncated})
         audit.record(claims, "capability.call", "capability", capability_key, details=details)
-        return CallResult(capability_key, operation, capability.data_class, wrapped, len(text), truncated, duration)
+        return CallResult(capability_key, operation, capability.data_class, wrapped, len(text), truncated, duration,
+                          full_text)
     except CapabilityError as e:
         details.update({"error": e.code, "duration_ms": int((time.monotonic() - started) * 1000)})
         outcome = "denied" if e.code in DENIED else "error"

@@ -96,7 +96,7 @@ class SeedTest(unittest.TestCase):
 
     def test_tool_admin_holds_the_tool_areas_only(self):
         a = access("Marketing", roles=["tool_admin"])
-        self.assertEqual(a.allowed_ids("admin", "admin_area"), ["prompt_tools", "code_tools"])
+        self.assertEqual(a.allowed_ids("admin", "admin_area"), ["prompt_tools", "code_tools", "skills"])
 
 
 class EvaluationTest(unittest.TestCase):

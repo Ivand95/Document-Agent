@@ -23,8 +23,10 @@ from api.admin import mcp_oauth as admin_mcp_oauth  # noqa: E402
 from api.admin import models as admin_models  # noqa: E402
 from api.admin import prompt_tools as admin_prompt_tools  # noqa: E402
 from api.admin import rbac as admin_rbac  # noqa: E402
+from api.admin import skills as admin_skills  # noqa: E402
 from api.admin import users as admin_users  # noqa: E402
 from capabilities.registry import sync_native_tools  # noqa: E402
+from capabilities.skills.service import sync_builtin as sync_builtin_skills  # noqa: E402
 from core.security import frontend_origins, is_production, validate_settings  # noqa: E402
 from db.db_setup import ensure_database  # noqa: E402
 from integrations.m365 import validate_tenant  # noqa: E402
@@ -42,6 +44,8 @@ async def lifespan(_app: FastAPI):
     await asyncio.to_thread(ensure_database)
     # Native tools in the code are copied into the registry (new ones disabled)
     await asyncio.to_thread(sync_native_tools_safely)
+    # Skills shipped in capabilities/skills/builtin/ too (new ones disabled)
+    await asyncio.to_thread(sync_builtin_skills_safely)
     # Importing the agents (LangGraph, clients) takes seconds: do it now, not on the first question
     warm_up = asyncio.create_task(chat.warm_up_graphs())
     yield
@@ -53,6 +57,13 @@ def sync_native_tools_safely():
         sync_native_tools()
     except Exception:
         log.exception("Could not sync the native tools into the capability registry")
+
+
+def sync_builtin_skills_safely():
+    try:
+        sync_builtin_skills()
+    except Exception:
+        log.exception("Could not sync the built-in skills into the capability registry")
 
 
 app = FastAPI(lifespan=lifespan)
@@ -84,6 +95,7 @@ app.include_router(admin_capabilities.router)
 app.include_router(admin_code_tools.router)
 app.include_router(admin_models.router)
 app.include_router(admin_prompt_tools.router)
+app.include_router(admin_skills.router)
 app.include_router(me.router)
 app.include_router(internal_code_tools.router)
 

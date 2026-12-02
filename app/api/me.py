@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from api.deps import get_access
 from capabilities import gateway
+from capabilities.skills import runtime as skills
 from rbac.model import Access
 
 log = logging.getLogger("main")
@@ -31,3 +32,11 @@ def my_permissions(access: Access = Depends(get_access)):
         log.exception("Could not read the capability registry for /me/permissions")
         summary["capabilities"] = []
     return summary
+
+
+@router.get("/skills")
+def my_skills(access: Access = Depends(get_access)):
+    """The skills this user can use now (enabled, granted, every capability they need usable by this
+    user): name, description and output formats, for the UI."""
+    return {"skills": [{"key": s.key, "name": s.name, "description": s.description, "version": s.version,
+                        "output_formats": list(s.output_formats)} for s in skills.available(access)]}

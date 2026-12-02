@@ -377,7 +377,7 @@ class GatewayTest(RegistryCase):
 
     def test_kinds_without_an_executor_are_hidden_and_refused(self):
         cap = registry.create_capability("ads", "skill", "Ads", "", "read", "sensitive",
-                                         {}, "t")  # skills: no executor until WP13
+                                         {}, "t")  # skills are loaded by the agent (WP13), never called
         registry.update_capability(cap, {"enabled": True}, "t")
         self.rbac.db.tables["capability_operations"].append(
             {"capability_id": cap["id"], "operation": "list", "enabled": True, "read_only": True,
