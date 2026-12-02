@@ -10,7 +10,10 @@ from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisco
 from jose import JWTError
 from langchain_core.messages import HumanMessage
 
+from api import attachments as chat_attachments
+from api.attachments import AttachmentRefused
 from api.deps import get_access, get_current_user_claims
+from attachments import store as attachment_store
 from capabilities import gateway
 from core import llm
 from core.security import MAX_MESSAGE_CHARS, decode_token, origin_allowed
@@ -89,16 +92,29 @@ async def chat_endpoint(
     department = claims["department"]
     log.info("Chat request from department '%s' (%d chars)", department, len(request.message))
 
+    try:
+        attachments = chat_attachments.resolve(access, chat_attachments.valid_ids(request.attachments))
+    except AttachmentRefused as e:
+        raise HTTPException(status_code=e.status, detail=e.message) from None
+
     inputs = agent_inputs(request.message, claims, access)
     # The graph has a checkpointer, so every call needs a thread id; a fresh one keeps this stateless.
     # disabled_mcps: MCP servers switched off for this request (agents that use tools leave them out)
     config = {"configurable": {"thread_id": str(uuid.uuid4()),
-                               "disabled_mcps": sorted({k for k in request.disabled_mcps if isinstance(k, str)})}}
+                               "disabled_mcps": sorted({k for k in request.disabled_mcps if isinstance(k, str)}),
+                               **attachment_config(access, attachments)}}
 
     with llm.usage_context(user_id=access.user_id, agent_key="documents"):
         result = await get_app_graph().ainvoke(inputs, config=config)
 
     return {"response": result["answer"], "department_context_used": department}
+
+
+def attachment_config(access: Access, attachments) -> dict:
+    """The graph reads the attachments from the store by these ids (their content never goes in the state)."""
+    if not attachments:
+        return {}
+    return {"attachments": [a.id for a in attachments], "user_id": access.user_id}
 
 
 # --- WebSocket chat (documents and audio share the same protocol) ---
@@ -208,6 +224,9 @@ async def chat_socket(websocket: WebSocket, get_graph, audio: bool):
     The token is checked again before every message (expiry, revocation, permissions).
     A client renews it without reconnecting by sending another {"type": "auth", "token": "<new token>"}.
     MCP servers can be switched off for this conversation with {"type": "mcp_toggle"} (see mcp_frame).
+    Documents chat only: a message frame may name files uploaded to POST /chat/attachments,
+    {"message": "...", "attachments": ["<id>"]}; they stay in the conversation for the next questions, every
+    answer lists them ("attachments"), and they are deleted when the conversation ends.
     """
     if not origin_allowed(websocket.headers.get("origin")):
         await websocket.close(code=1008, reason="Origin not allowed")
@@ -232,6 +251,7 @@ async def chat_socket(websocket: WebSocket, get_graph, audio: bool):
     # Each connection is its own conversation: LangGraph keeps its state under this id
     session_id = str(uuid.uuid4())
     mcps_off: set = set()  # MCP servers the user switched off in this conversation
+    attached: list = []  # ids of the files attached in this conversation (documents only)
     log.info("WS accepted for department '%s' (session %s, audio=%s)", department, session_id, audio)
 
     try:
@@ -302,12 +322,28 @@ async def chat_socket(websocket: WebSocket, get_graph, audio: bool):
                 await websocket.close(code=1008)
                 return
 
+            attachments = []
+            if not audio:
+                try:
+                    attachments = chat_attachments.resolve(
+                        access, chat_attachments.valid_ids(frame.get("attachments")), attached)
+                except AttachmentRefused as e:
+                    await send_error(websocket, e.message)
+                    continue
+                attachment_store.claim(attachments, session_id)
+                attached = list(dict.fromkeys(attached + [a.id for a in attachments]))
+            elif frame.get("attachments"):
+                await send_error(websocket, "Las conversaciones de llamadas no admiten archivos adjuntos.")
+                continue
+
             # The question itself is not logged: it can contain member data
-            log.info("[%s] question from department '%s' (%d chars)", cid, department, len(user_message))
+            log.info("[%s] question from department '%s' (%d chars, %d attachments)", cid, department,
+                     len(user_message), len(attachments))
 
             inputs = agent_inputs(user_message, claims, access, audio)
             # Agents that use tools read disabled_mcps and leave those servers out (gateway session_off)
-            config = {"configurable": {"thread_id": session_id, "disabled_mcps": sorted(mcps_off)}}
+            config = {"configurable": {"thread_id": session_id, "disabled_mcps": sorted(mcps_off),
+                                       **attachment_config(access, attachments)}}
 
             try:
                 with llm.usage_context(user_id=access.user_id, agent_key="audio" if audio else "documents"):
@@ -317,17 +353,17 @@ async def chat_socket(websocket: WebSocket, get_graph, audio: bool):
                 await send_error(websocket, INTERNAL_ERROR.format(cid=cid))
                 continue
 
-            await websocket.send_text(
-                json.dumps(
-                    {
-                        "type": "answer",
-                        "content": result.get("answer", "No answer could be generated."),
-                        "department_context": department,
-                        "position_context": position,
-                        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                    }
-                )
-            )
+            answer = {
+                "type": "answer",
+                "content": result.get("answer", "No answer could be generated."),
+                "department_context": department,
+                "position_context": position,
+                "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+            }
+            if not audio:
+                # The files this conversation still has (one that expired or was removed is no longer listed)
+                answer["attachments"] = [a.public() for a in attachments]
+            await websocket.send_text(json.dumps(answer))
 
     except WebSocketDisconnect:
         log.info("Client from department '%s' disconnected (session %s)", department, session_id)
@@ -339,6 +375,9 @@ async def chat_socket(websocket: WebSocket, get_graph, audio: bool):
             pass  # the client is already gone
         finally:
             await websocket.close(code=1011)
+    finally:
+        if attached:
+            attachment_store.release(claims.get("user_id"), attached, session_id)
 
 
 @router.websocket("/ws/chat")

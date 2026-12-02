@@ -69,6 +69,30 @@ $ PYTHONPATH=app uv run python -m rbac.cli grant-super-admin persona@cooperativa
 $ PYTHONPATH=app uv run python -m rbac.cli effective persona@cooperativa.com          # why they can/can't
 ```
 
+## Chat attachments
+
+In the documents chat users can attach files and ask about them, alone or together with the internal
+documents. Allowed: PDF, DOCX, XLSX, PPTX (read with Docling, OCR off unless `CHAT_ATTACHMENT_PDF_OCR`),
+TXT, MD, CSV, and PNG/JPG images (sent to the chat model as images). It needs `use` on the feature
+`chat_attachments` (migration 0013 grants it to everyone through `employee`; a deny rule turns it off for a
+role or user).
+
+1. `POST /chat/attachments?filename=informe.pdf` with the file's bytes as the body → `201` with
+   `{id, filename, kind, size_bytes, chars, truncated, removed_sections, expires_at}`. Errors: 413 (too
+   big), 415 (type not allowed, or content that doesn't match the extension), 422 (no readable text, a
+   damaged or protected file), 429 (too many live attachments), 503 (busy).
+2. Name it in a message: WebSocket frame `{"message": "...", "attachments": ["<id>"]}` (it stays in the
+   conversation; every answer lists the conversation's files in `attachments`, and `content.attachments`
+   says which ones the answer used), or `"attachments"` in the body of `POST /chat`.
+3. `GET /chat/attachments` lists the user's files and the limits; `DELETE /chat/attachments/{id}` removes one.
+
+Files live only in the API's memory, for their owner: never on disk or in the database, gone after
+`CHAT_ATTACHMENT_TTL_MINUTES` without use, when the conversation closes, or on a restart (so the API must
+run as one process, as the conversations already require). Long files are cut into pieces and the ones most
+relevant to each question are sent (about 12k tokens). Their text is untrusted data: pieces with
+instructions aimed at the model are removed at upload (`removed_sections`), and file names and content are
+never logged.
+
 ## Capabilities (tools, MCP servers, CLIs)
 
 Everything an agent can call is registered in `capabilities` (migration 0006) and managed from
@@ -128,6 +152,34 @@ Meta's hosted Ads MCP (`https://mcp.facebook.com/ads`) can be added too, as an M
 `{"url": "https://mcp.facebook.com/ads", "guard": "meta_ads"}` and a token connection (the same kind of
 token, plus the `ads_mcp_management` permission). Discovery then marks Meta's read tools read-only, and the
 guard refuses every other tool, even one enabled by mistake (`integrations/meta/mcp_guard.py`).
+
+### GoHighLevel (read-only)
+
+GoHighLevel comes as the native tool `gohighlevel` (HighLevel API, `Version: v3`; GET only, plus the three
+searches HighLevel runs as POST): sub-accounts and users, customers (contacts) with filters, the customer
+wallet per user (`customers_by_user`), pipeline summaries, conversation statistics (with optional response
+times), email and social campaign statistics, and `read`, a generic read over an allowlist of GET endpoints
+(contacts' tasks/notes/appointments, calendars and events, custom fields, tags, form and survey submissions,
+invoices, transactions, orders, products, email campaigns, social accounts...). Data class `sensitive`
+(contacts are personal data).
+
+1. In each sub-account whose data is wanted: Settings → Private Integrations → new token with only
+   `*.readonly` scopes (contacts, conversations, conversations/message, opportunities, users, locations,
+   emails/campaigns, emails/stats, socialplanner/account, socialplanner/statistics, plus those of the `read`
+   operations you want). HighLevel documents contacts, conversations and opportunities for sub-account
+   tokens only, so an agency token alone isn't enough.
+2. At `/admin/capabilities`, add one connection per sub-account to `gohighlevel` (`auth_type` `token`,
+   secret `{"token": "...", "location_id": "..."}`). Optionally add the agency's token too (secret
+   `{"token": "...", "company_id": "..."}`, scopes `locations.readonly`, `users.readonly`): `list_locations`
+   then shows every sub-account and which ones still have no token. Check each connection from the panel.
+3. Enable the tool and the operations you want, and grant `use` on `gohighlevel` in the matrix. Config
+   `locations` narrows the sub-accounts; `api_version` changes the `Version` header.
+
+HighLevel's hosted MCP server can be added too, as an MCP capability with config
+`{"url": "https://services.leadconnectorhq.com/mcp/openai/v2/", "guard": "gohighlevel"}` and an OAuth
+connection (it signs in with OAuth only). Its `execute_operation` can run writes, so the guard
+(`integrations/ghl/mcp_guard.py`) lets it run only operations whose id is a read (get, list, search...) with
+no write verb, and refuses every other tool.
 
 ### CLI tools
 

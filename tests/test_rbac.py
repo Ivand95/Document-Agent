@@ -194,7 +194,7 @@ class EvaluationTest(unittest.TestCase):
         self.assertEqual(
             len(decisions),
             len(catalog.AGENTS) + len(catalog.ADMIN_AREAS) + len(CATEGORY_LABELS)
-            + len(catalog.known_ids("capability")) + len(catalog.known_ids("model")),
+            + len(catalog.known_ids("capability")) + len(catalog.known_ids("model")) + len(catalog.FEATURES),
         )
 
     def test_explain_includes_models(self):

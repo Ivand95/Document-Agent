@@ -1,13 +1,13 @@
 """What permissions can name: resource types, actions, and the known resources of each type.
 
-Agents, admin areas and document categories are fixed in code. Capabilities and models live in their
+Agents, admin areas, features and document categories are fixed in code. Capabilities and models live in their
 registries (capabilities/registry.py, providers/registry.py), which register themselves as the source.
 """
 from collections.abc import Callable
 
 from core.config import CATEGORY_LABELS
 
-RESOURCE_TYPES = ("capability", "agent", "admin_area", "doc_category", "model")
+RESOURCE_TYPES = ("capability", "agent", "admin_area", "doc_category", "model", "feature")
 ACTIONS = ("use", "configure", "admin")
 EFFECTS = ("allow", "deny")
 SUBJECT_TYPES = ("role", "user")
@@ -30,11 +30,17 @@ ADMIN_AREAS = {
     "code_tools": "Herramientas de código",
 }
 
+# Features of the agents that can be switched per role or user (0013), e.g. attaching files in the chat
+FEATURES = {
+    "chat_attachments": "Adjuntar archivos en el chat",
+}
+
 # Resource types whose ids are known today: a permission for anything else is a typo
 KNOWN = {
     "agent": AGENTS,
     "admin_area": ADMIN_AREAS,
     "doc_category": CATEGORY_LABELS,
+    "feature": FEATURES,
 }
 
 SUPER_ADMIN = "super_admin"

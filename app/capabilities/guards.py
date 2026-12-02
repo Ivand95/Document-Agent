@@ -20,7 +20,7 @@ GUARDS: dict[str, Guard] = {}
 # classify(tool name) -> True if the tool only reads: discovery marks new tools read-only with it
 CLASSIFIERS: dict[str, Callable[[str], bool]] = {}
 # Guards shipped with the app, imported the first time they are named
-BUILTIN = {"meta_ads": "integrations.meta.mcp_guard"}
+BUILTIN = {"meta_ads": "integrations.meta.mcp_guard", "gohighlevel": "integrations.ghl.mcp_guard"}
 
 
 def register(name: str, guard: Guard, classify: Callable[[str], bool] | None = None) -> None:

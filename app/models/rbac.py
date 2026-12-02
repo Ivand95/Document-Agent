@@ -31,7 +31,7 @@ class MappingCreate(BaseModel):
 class PermissionSet(BaseModel):
     subject_type: Literal["role", "user"]
     subject_id: uuid.UUID
-    resource_type: Literal["capability", "agent", "admin_area", "doc_category", "model"]
+    resource_type: Literal["capability", "agent", "admin_area", "doc_category", "model", "feature"]
     resource_id: str = Field(min_length=1, max_length=200)
     action: Literal["use", "configure", "admin"]
     effect: Literal["allow", "deny"] = "allow"
