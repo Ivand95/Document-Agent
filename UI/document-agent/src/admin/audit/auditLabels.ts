@@ -50,12 +50,17 @@ export const ACTION_LABELS: Record<string, string> = {
   "prompt_tool.update": "Herramienta de prompt modificada",
   "prompt_tool.test": "Herramienta de prompt probada",
   "prompt_tool.delete": "Herramienta de prompt eliminada",
+  "code_tool.upload": "Paquete de herramienta de código subido",
+  "code_tool.test": "Herramienta de código probada",
+  "code_tool.approve": "Versión de herramienta de código aprobada",
+  "code_tool.reject": "Versión de herramienta de código rechazada",
+  "code_tool.rollback": "Herramienta de código restaurada a una versión anterior",
 };
 
 /** Unknown actions show their key as is. */
 export const actionLabel = (action: string) => labelOf(ACTION_LABELS, action);
 
-export type CategoryId = "users" | "rbac" | "access" | "ingestion" | "capabilities" | "models" | "prompt_tools";
+export type CategoryId = "users" | "rbac" | "access" | "ingestion" | "capabilities" | "models" | "prompt_tools" | "code_tools";
 
 /** Spec §5.2: the action filter, sent as action_prefix. */
 export const CATEGORIES: { id: CategoryId; label: string; prefixes: string[] }[] = [
@@ -66,6 +71,7 @@ export const CATEGORIES: { id: CategoryId; label: string; prefixes: string[] }[]
   { id: "capabilities", label: "Capacidades", prefixes: ["capability.", "operation.", "connection."] },
   { id: "models", label: "Modelos", prefixes: ["model.", "provider."] },
   { id: "prompt_tools", label: "Herramientas de prompt", prefixes: ["prompt_tool."] },
+  { id: "code_tools", label: "Herramientas de código", prefixes: ["code_tool."] },
 ];
 
 export const isCategoryId = (value: string | null): value is CategoryId =>

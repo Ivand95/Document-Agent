@@ -89,8 +89,8 @@ export const readOnlyLock = (risk: Risk, operation: { read_only: boolean }, supe
     ? "Solo un super administrador puede marcar como de solo lectura una operación de una capacidad de escritura o financiera."
     : null;
 
-/** Where a row of the list leads: the detail (skills too), a prompt tool's own editor, or nowhere
- * (code tools: read-only row). */
+/** Where a row of the list leads: the detail (skills too), or a prompt / code tool's own screen when that
+ * area is open (a prompt tool without it: nowhere). */
 export const capabilityLink = (
   capability: { id: string; kind: CapabilityKind },
   openAreas: readonly AdminArea[],
@@ -98,7 +98,7 @@ export const capabilityLink = (
   if (capability.kind === "prompt_tool") {
     return openAreas.includes("prompt_tools") ? `/admin/prompt-tools/${capability.id}` : null;
   }
-  if (capability.kind === "code_tool") return null;
+  if (capability.kind === "code_tool" && openAreas.includes("code_tools")) return `/admin/code-tools/${capability.id}`;
   return `/admin/capabilities/${capability.id}`;
 };
 

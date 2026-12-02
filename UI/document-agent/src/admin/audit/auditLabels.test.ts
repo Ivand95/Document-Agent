@@ -30,6 +30,10 @@ describe("actionLabel", () => {
 });
 
 describe("CATEGORIES", () => {
+  it("has a category for code tools", () => {
+    expect(categoryPrefix("code_tools")).toBe("code_tool.");
+  });
+
   it("puts every labelled action in exactly one category", () => {
     for (const action of Object.keys(ACTION_LABELS)) {
       const matching = CATEGORIES.filter((category) => category.prefixes.some((prefix) => action.startsWith(prefix)));

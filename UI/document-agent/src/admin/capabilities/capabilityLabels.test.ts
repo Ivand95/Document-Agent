@@ -52,12 +52,13 @@ describe("dataClassLowered", () => {
 });
 
 describe("capabilityLink", () => {
-  it("opens the detail, a prompt tool's editor when that area is open, and nothing for code tools", () => {
+  it("opens the detail, a prompt tool's or code tool's own screen when that area is open", () => {
     expect(capabilityLink({ id: "c1", kind: "mcp" }, [])).toBe("/admin/capabilities/c1");
     expect(capabilityLink({ id: "c1", kind: "prompt_tool" }, ["prompt_tools"])).toBe("/admin/prompt-tools/c1");
     expect(capabilityLink({ id: "c1", kind: "prompt_tool" }, ["capabilities"])).toBeNull();
     expect(capabilityLink({ id: "c1", kind: "skill" }, ["capabilities"])).toBe("/admin/capabilities/c1");
-    expect(capabilityLink({ id: "c1", kind: "code_tool" }, ["capabilities"])).toBeNull();
+    expect(capabilityLink({ id: "c1", kind: "code_tool" }, ["code_tools"])).toBe("/admin/code-tools/c1");
+    expect(capabilityLink({ id: "c1", kind: "code_tool" }, ["capabilities"])).toBe("/admin/capabilities/c1");
   });
 });
 

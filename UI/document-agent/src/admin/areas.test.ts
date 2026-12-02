@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { IMPLEMENTED, firstAreaPath, scopeLabel, visibleAreas, visibleGroups, type AdminArea } from "./areas";
 
 const ALL: ReadonlySet<AdminArea> = new Set<AdminArea>([
-  "users", "rbac", "audit", "capabilities", "prompt_tools", "models", "ingestion",
+  "users", "rbac", "audit", "capabilities", "prompt_tools", "code_tools", "models", "ingestion",
 ]);
 
 describe("visibleAreas", () => {
@@ -24,8 +24,13 @@ describe("visibleAreas", () => {
     ]);
   });
 
-  it("ignores admin areas the UI does not know (e.g. code_tools)", () => {
-    expect(visibleAreas(["code_tools"], ALL)).toEqual([]);
+  it("ignores admin areas the UI does not know", () => {
+    expect(visibleAreas(["unknown_area"], ALL)).toEqual([]);
+  });
+
+  it("shows the Herramientas de código area in this build, after Herramientas de prompt", () => {
+    expect(IMPLEMENTED.has("code_tools")).toBe(true);
+    expect(visibleAreas(["code_tools", "prompt_tools"]).map((a) => a.path)).toEqual(["prompt-tools", "code-tools"]);
   });
 });
 

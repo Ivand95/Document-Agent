@@ -1,6 +1,6 @@
 import { AxiosError, AxiosHeaders } from "axios";
 import { describe, expect, it } from "vitest";
-import { apiErrorMessage, GENERIC_ERROR, NETWORK_ERROR } from "./apiError";
+import { apiErrorMessage, apiErrorProblems, GENERIC_ERROR, NETWORK_ERROR } from "./apiError";
 
 const httpError = (status: number, data: unknown) =>
   new AxiosError("Request failed", "ERR_BAD_REQUEST", undefined, undefined, {
@@ -46,5 +46,27 @@ describe("apiErrorMessage", () => {
   it("returns the generic message for anything that is not an axios error", () => {
     expect(apiErrorMessage(new Error("boom"))).toBe(GENERIC_ERROR);
     expect(apiErrorMessage(undefined)).toBe(GENERIC_ERROR);
+  });
+});
+
+describe("package problems", () => {
+  const data = { detail: { problems: ["Falta tool.yaml en la raíz del paquete", "x.bin: tipo de archivo no permitido"] } };
+
+  it("joins them in the message", () => {
+    expect(apiErrorMessage(httpError(422, data))).toBe(
+      "Falta tool.yaml en la raíz del paquete; x.bin: tipo de archivo no permitido",
+    );
+  });
+
+  it("returns them as a list", () => {
+    expect(apiErrorProblems(httpError(422, data))).toEqual([
+      "Falta tool.yaml en la raíz del paquete",
+      "x.bin: tipo de archivo no permitido",
+    ]);
+  });
+
+  it("is null for other errors", () => {
+    expect(apiErrorProblems(httpError(422, { detail: "otro" }))).toBeNull();
+    expect(apiErrorProblems(new Error("x"))).toBeNull();
   });
 });

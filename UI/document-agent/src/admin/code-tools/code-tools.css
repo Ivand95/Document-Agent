@@ -1,0 +1,195 @@
+/* src/admin/code-tools/code-tools.css */
+.admin-ct-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.admin-ct-head code,
+.admin-ct-name code {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.admin-ct-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-ct-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.admin-ct-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 4px 16px;
+  margin: 8px 0;
+  font-size: 0.875rem;
+}
+
+.admin-ct-facts dt {
+  color: var(--chat-text-muted);
+  font-size: 0.75rem;
+}
+
+.admin-ct-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.admin-ct-schema pre,
+.admin-ct-pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.8125rem;
+  border: 1px solid var(--chat-border);
+  border-radius: 6px;
+  padding: 8px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.admin-ct-warnings {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 0.875rem;
+}
+
+/* Viewer: file list + content; the list becomes a <select> when the card is narrow */
+.admin-ct-viewer {
+  container-type: inline-size;
+}
+
+.admin-ct-viewer-body {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+.admin-ct-files {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.admin-ct-files button {
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 4px 6px;
+  color: inherit;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+
+.admin-ct-files button[aria-current="true"] {
+  border-color: var(--chat-border);
+  font-weight: 600;
+}
+
+.admin-ct-file-select {
+  display: none;
+  margin-bottom: 8px;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+@container (max-width: 560px) {
+  .admin-ct-viewer-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .admin-ct-files {
+    display: none;
+  }
+
+  .admin-ct-file-select {
+    display: block;
+  }
+}
+
+.admin-ct-code {
+  border: 1px solid var(--chat-border);
+  border-radius: 6px;
+  overflow: auto;
+  max-height: 70vh;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.admin-ct-line {
+  display: grid;
+  grid-template-columns: 4em max-content;
+  width: 100%;
+}
+
+.admin-ct-lines {
+  width: max-content;
+  min-width: 100%;
+}
+
+.admin-ct-count {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.admin-ct-file-select select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.admin-ct-line-no {
+  user-select: none;
+  text-align: right;
+  padding-right: 10px;
+  color: var(--chat-text-muted);
+  position: sticky;
+  left: 0;
+  background: var(--chat-surface-elevated, var(--chat-bg, var(--chat-surface, inherit)));
+}
+
+.admin-ct-line-text {
+  white-space: pre;
+  min-height: 1.5em;
+  padding-right: 12px;
+}
+
+.admin-ct-line--warn {
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.admin-ct-line--target {
+  outline: 2px solid rgba(245, 158, 11, 0.8);
+  outline-offset: -2px;
+}
+
+.admin-link-button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--admin-link);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}

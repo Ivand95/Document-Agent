@@ -42,14 +42,19 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
   const [busy, setBusy] = useState(false);
 
   if (capability.kind === "prompt_tool" || capability.kind === "code_tool") {
-    const promptTools = visibleAreas(permissions.admin_areas).some((area) => area.id === "prompt_tools");
+    const open = visibleAreas(permissions.admin_areas).map((area) => area.id);
     return (
       <section className="admin-card">
         <h2>General</h2>
         <p className="admin-muted">Este tipo de capacidad se configura en su propio editor; aquí solo se activa o desactiva.</p>
-        {capability.kind === "prompt_tool" && promptTools && (
+        {capability.kind === "prompt_tool" && open.includes("prompt_tools") && (
           <Link to={`/admin/prompt-tools/${capability.id}`} className="admin-link">
             Abrir en Herramientas de prompt
+          </Link>
+        )}
+        {capability.kind === "code_tool" && open.includes("code_tools") && (
+          <Link to={`/admin/code-tools/${capability.id}`} className="admin-link">
+            Abrir en Herramientas de código
           </Link>
         )}
       </section>

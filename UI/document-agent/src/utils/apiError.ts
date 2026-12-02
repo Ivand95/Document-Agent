@@ -8,11 +8,24 @@ interface ValidationItem {
   msg?: string;
 }
 
+/** A refused code-tool package: {"detail": {"problems": [...]}} (app/api/admin/code_tools.py). Else null. */
+export function apiErrorProblems(error: unknown): string[] | null {
+  if (!isAxiosError(error) || !error.response) return null;
+  const detail = (error.response.data as { detail?: unknown } | undefined)?.detail;
+  if (detail === null || typeof detail !== "object" || Array.isArray(detail)) return null;
+  const problems = (detail as { problems?: unknown }).problems;
+  if (!Array.isArray(problems)) return null;
+  const texts = problems.filter((problem): problem is string => typeof problem === "string" && problem.trim() !== "");
+  return texts.length ? texts : null;
+}
+
 /** The text to show for a failed API call: the backend's `detail` (already in Spanish), FastAPI's
  * validation errors joined with their field, or a generic message. */
 export function apiErrorMessage(error: unknown): string {
   if (!isAxiosError(error)) return GENERIC_ERROR;
   if (!error.response) return NETWORK_ERROR;
+  const problems = apiErrorProblems(error);
+  if (problems) return problems.join("; ");
   const detail = (error.response.data as { detail?: unknown } | undefined)?.detail;
   if (typeof detail === "string") return detail.trim() ? detail : GENERIC_ERROR;
   if (Array.isArray(detail)) {

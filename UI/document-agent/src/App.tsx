@@ -41,6 +41,9 @@ const PromptToolNew = lazy(() => import('./admin/prompt-tools/PromptToolNew').th
 const PromptToolDetail = lazy(() =>
   import('./admin/prompt-tools/PromptToolDetail').then((m) => ({ default: m.PromptToolDetail })),
 )
+const CodeToolsList = lazy(() => import('./admin/code-tools/CodeToolsList').then((m) => ({ default: m.CodeToolsList })))
+const CodeToolDetail = lazy(() => import('./admin/code-tools/CodeToolDetail').then((m) => ({ default: m.CodeToolDetail })))
+const VersionReview = lazy(() => import('./admin/code-tools/VersionReview').then((m) => ({ default: m.VersionReview })))
 
 const STORAGE_KEY = 'document-agent-user'
 const EMPTY_USER: UserInfo = { access_token: '', name: '', email: '', department: '' }
@@ -220,6 +223,30 @@ function App() {
               element={
                 <RequireArea area="prompt_tools">
                   <PromptToolDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="code-tools"
+              element={
+                <RequireArea area="code_tools">
+                  <CodeToolsList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="code-tools/:id"
+              element={
+                <RequireArea area="code_tools">
+                  <CodeToolDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="code-tools/:id/versions/:versionId"
+              element={
+                <RequireArea area="code_tools">
+                  <VersionReview />
                 </RequireArea>
               }
             />

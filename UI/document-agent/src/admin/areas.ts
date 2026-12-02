@@ -1,6 +1,6 @@
 import type { UsersScope } from "../utils/api/users";
 
-export type AdminArea = "users" | "rbac" | "audit" | "capabilities" | "prompt_tools" | "models" | "ingestion";
+export type AdminArea = "users" | "rbac" | "audit" | "capabilities" | "prompt_tools" | "code_tools" | "models" | "ingestion";
 type GroupId = "people" | "tools" | "data";
 
 export interface AreaDef {
@@ -30,6 +30,7 @@ export const AREAS: AreaDef[] = [
   { id: "audit", label: "Auditoría", path: "audit", group: "people" },
   { id: "capabilities", label: "Capacidades", path: "capabilities", group: "tools" },
   { id: "prompt_tools", label: "Herramientas de prompt", path: "prompt-tools", group: "tools" },
+  { id: "code_tools", label: "Herramientas de código", path: "code-tools", group: "tools" },
   { id: "models", label: "Modelos", path: "models", group: "tools" },
   { id: "ingestion", label: "Ingesta", path: "ingestion", group: "data" },
 ];
@@ -43,6 +44,7 @@ export const IMPLEMENTED: ReadonlySet<AdminArea> = new Set<AdminArea>([
   "capabilities",
   "models",
   "prompt_tools",
+  "code_tools",
 ]);
 
 export const visibleAreas = (
