@@ -183,7 +183,7 @@ def delete_mapping_endpoint(
 def list_permissions_endpoint(
     subject_type: str | None = Query(None, pattern="^(role|user)$"),
     subject_id: uuid.UUID | None = None,
-    resource_type: str | None = Query(None, pattern="^(capability|agent|admin_area|doc_category|model)$"),
+    resource_type: str | None = Query(None, pattern="^(capability|agent|admin_area|doc_category|model|feature)$"),
     _claims: dict = Depends(require_rbac_admin),
 ):
     return {"permissions": rbac.list_permissions(subject_type, subject_id, resource_type)}

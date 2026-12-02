@@ -13,7 +13,7 @@ import uvicorn  # noqa: E402
 from fastapi import FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
-from api import auth, chat, me  # noqa: E402
+from api import attachments as chat_attachments, auth, chat, me  # noqa: E402
 from api.internal import code_tools as internal_code_tools  # noqa: E402
 from api.admin import audit as admin_audit  # noqa: E402
 from api.admin import capabilities as admin_capabilities  # noqa: E402
@@ -74,6 +74,7 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(chat.router)
+app.include_router(chat_attachments.router)
 app.include_router(admin_ingestion.router)
 app.include_router(admin_users.router)
 app.include_router(admin_rbac.router)

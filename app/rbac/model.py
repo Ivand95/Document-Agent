@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from core.config import _plain
-from rbac.catalog import ADMIN_AREAS, AGENTS, SUPER_ADMIN, WILDCARD, known_ids
+from rbac.catalog import ADMIN_AREAS, AGENTS, FEATURES, SUPER_ADMIN, WILDCARD, known_ids
 
 
 @dataclass(frozen=True)
@@ -259,6 +259,7 @@ class Access:
             "agents": self.allowed_ids("use", "agent", AGENTS),
             "admin_areas": self.allowed_ids("admin", "admin_area", ADMIN_AREAS),
             "doc_categories": self.doc_categories(),
+            "features": self.allowed_ids("use", "feature", FEATURES),
         }
 
     def explain(self) -> dict:
@@ -267,7 +268,7 @@ class Access:
         decisions = []
         for resource_type, action in (
             ("agent", "use"), ("admin_area", "admin"), ("doc_category", "use"), ("capability", "use"),
-            ("model", "use"),
+            ("model", "use"), ("feature", "use"),
         ):
             for resource_id in known_ids(resource_type):
                 d = self.check(action, resource_type, resource_id)

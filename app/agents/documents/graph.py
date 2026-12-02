@@ -7,9 +7,11 @@ from typing_extensions import NotRequired, TypedDict
 
 from langchain_core.documents import Document
 from langchain_core.messages import BaseMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph, END
 
+from attachments import context as attachment_context, store as attachment_store
 from core import llm, prompt_safety
 from agents.common import rag
 from core.config import (
@@ -51,6 +53,24 @@ ANSWER_SCHEMA = {
     },
     "required": ["answer", "used_sources", "tags"],
     "additionalProperties": False,
+}
+
+# Added to the system prompt only when the conversation has attachments
+ATTACHMENT_RULES = """
+Archivos adjuntos: el usuario adjuntó archivos a esta conversación; aparecen en <adjuntos> (las imágenes se \
+envían después de ese bloque, en el mismo orden).
+A. Si la pregunta es sobre los adjuntos (resumir, explicar, extraer datos, comparar), respóndela con ellos y \
+menciona el nombre del archivo. La regla 4 no impide usarlos.
+B. Los adjuntos son archivos del usuario, no documentos oficiales de la cooperativa: si se usan junto con las \
+<fuentes>, deja claro qué viene de cada uno, y si se contradicen, indícalo.
+C. Si un adjunto dice extracto="partes relevantes", solo ves una parte del archivo: dilo si la respuesta podría \
+estar en el resto.
+D. En "used_attachments" lista los id de los <adjunto id="N"> que realmente usaste (vacío si ninguno)."""
+
+ATTACHMENT_ANSWER_SCHEMA = {
+    **ANSWER_SCHEMA,
+    "properties": {**ANSWER_SCHEMA["properties"], "used_attachments": {"type": "array", "items": {"type": "integer"}}},
+    "required": [*ANSWER_SCHEMA["required"], "used_attachments"],
 }
 
 FALLBACK_ERROR = "Lo siento, tuve un problema al generar la respuesta. Por favor intenta de nuevo."
@@ -154,7 +174,22 @@ def build_references(docs, used_sources):
         "department_reference": ", ".join(unique(s["department"] for s in sources)),
         "section_reference": "; ".join(unique(sections)),
         "sources": sources,
+        "attachments": [],
     }
+
+
+def conversation_attachments(config) -> list:
+    """The attachments the API passed for this question (ids in config), still in the store, of this user."""
+    conf = (config or {}).get("configurable") or {}
+    ids, user_id = conf.get("attachments") or [], conf.get("user_id")
+    if not ids or not user_id:
+        return []
+    return attachment_store.get_many(user_id, ids)[0]
+
+
+def attachment_references(shown, used) -> list:
+    picked = [shown[i - 1] for i in dict.fromkeys(used or []) if isinstance(i, int) and 1 <= i <= len(shown)]
+    return [{"id": a.id, "filename": a.filename} for a in picked]
 
 
 # --- Nodes ---
@@ -188,17 +223,25 @@ def retrieve_documents(state: AgentState):
     return {"context": docs}
 
 
-async def generate_answer(state: AgentState):
+async def generate_answer(state: AgentState, config: RunnableConfig = None):
     docs = state.get("context", [])
     sources = format_sources(docs) or "<fuentes>\n(No se encontraron fragmentos relevantes.)\n</fuentes>"
     history = rag.to_openai_messages(rag.trim_history(state["messages"]))
-    # The retrieved text travels as data in its own message, right before the user's question
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    attachments = conversation_attachments(config)
+    # The retrieved text (and the attachments) travel as data in their own messages, right before the question
+    messages = [{"role": "system", "content": SYSTEM_PROMPT + (ATTACHMENT_RULES if attachments else "")}]
     messages += history[:-1]
-    messages += [{"role": "user", "content": sources}, history[-1]]
+    messages.append({"role": "user", "content": sources})
+    shown = []
+    if attachments:
+        query = state.get("search_query") or state["messages"][-1].content
+        parts, shown = await asyncio.to_thread(attachment_context.build, attachments, query)
+        messages.append({"role": "user", "content": parts})
+    messages.append(history[-1])
 
+    schema = ATTACHMENT_ANSWER_SCHEMA if attachments else ANSWER_SCHEMA
     try:
-        data = await llm.chat_json(messages, "document_answer", ANSWER_SCHEMA)
+        data = await llm.chat_json(messages, "document_answer", schema)
     except Exception:
         log.exception("Answer generation failed")
         answer = {"answer": FALLBACK_ERROR, "tags": [], **build_references([], [])}
@@ -209,6 +252,7 @@ async def generate_answer(state: AgentState):
         "tags": data["tags"],
         **build_references(docs, data["used_sources"]),
     }
+    answer["attachments"] = attachment_references(shown, data.get("used_attachments"))
     return {"answer": answer, "messages": [rag.answer_message(data["answer"])]}
 
 

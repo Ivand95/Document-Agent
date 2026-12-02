@@ -69,6 +69,30 @@ $ PYTHONPATH=app uv run python -m rbac.cli grant-super-admin persona@cooperativa
 $ PYTHONPATH=app uv run python -m rbac.cli effective persona@cooperativa.com          # why they can/can't
 ```
 
+## Chat attachments
+
+In the documents chat users can attach files and ask about them, alone or together with the internal
+documents. Allowed: PDF, DOCX, XLSX, PPTX (read with Docling, OCR off unless `CHAT_ATTACHMENT_PDF_OCR`),
+TXT, MD, CSV, and PNG/JPG images (sent to the chat model as images). It needs `use` on the feature
+`chat_attachments` (migration 0013 grants it to everyone through `employee`; a deny rule turns it off for a
+role or user).
+
+1. `POST /chat/attachments?filename=informe.pdf` with the file's bytes as the body → `201` with
+   `{id, filename, kind, size_bytes, chars, truncated, removed_sections, expires_at}`. Errors: 413 (too
+   big), 415 (type not allowed, or content that doesn't match the extension), 422 (no readable text, a
+   damaged or protected file), 429 (too many live attachments), 503 (busy).
+2. Name it in a message: WebSocket frame `{"message": "...", "attachments": ["<id>"]}` (it stays in the
+   conversation; every answer lists the conversation's files in `attachments`, and `content.attachments`
+   says which ones the answer used), or `"attachments"` in the body of `POST /chat`.
+3. `GET /chat/attachments` lists the user's files and the limits; `DELETE /chat/attachments/{id}` removes one.
+
+Files live only in the API's memory, for their owner: never on disk or in the database, gone after
+`CHAT_ATTACHMENT_TTL_MINUTES` without use, when the conversation closes, or on a restart (so the API must
+run as one process, as the conversations already require). Long files are cut into pieces and the ones most
+relevant to each question are sent (about 12k tokens). Their text is untrusted data: pieces with
+instructions aimed at the model are removed at upload (`removed_sections`), and file names and content are
+never logged.
+
 ## Capabilities (tools, MCP servers, CLIs)
 
 Everything an agent can call is registered in `capabilities` (migration 0006) and managed from
