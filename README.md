@@ -153,6 +153,34 @@ Meta's hosted Ads MCP (`https://mcp.facebook.com/ads`) can be added too, as an M
 token, plus the `ads_mcp_management` permission). Discovery then marks Meta's read tools read-only, and the
 guard refuses every other tool, even one enabled by mistake (`integrations/meta/mcp_guard.py`).
 
+### GoHighLevel (read-only)
+
+GoHighLevel comes as the native tool `gohighlevel` (HighLevel API, `Version: v3`; GET only, plus the three
+searches HighLevel runs as POST): sub-accounts and users, customers (contacts) with filters, the customer
+wallet per user (`customers_by_user`), pipeline summaries, conversation statistics (with optional response
+times), email and social campaign statistics, and `read`, a generic read over an allowlist of GET endpoints
+(contacts' tasks/notes/appointments, calendars and events, custom fields, tags, form and survey submissions,
+invoices, transactions, orders, products, email campaigns, social accounts...). Data class `sensitive`
+(contacts are personal data).
+
+1. In each sub-account whose data is wanted: Settings → Private Integrations → new token with only
+   `*.readonly` scopes (contacts, conversations, conversations/message, opportunities, users, locations,
+   emails/campaigns, emails/stats, socialplanner/account, socialplanner/statistics, plus those of the `read`
+   operations you want). HighLevel documents contacts, conversations and opportunities for sub-account
+   tokens only, so an agency token alone isn't enough.
+2. At `/admin/capabilities`, add one connection per sub-account to `gohighlevel` (`auth_type` `token`,
+   secret `{"token": "...", "location_id": "..."}`). Optionally add the agency's token too (secret
+   `{"token": "...", "company_id": "..."}`, scopes `locations.readonly`, `users.readonly`): `list_locations`
+   then shows every sub-account and which ones still have no token. Check each connection from the panel.
+3. Enable the tool and the operations you want, and grant `use` on `gohighlevel` in the matrix. Config
+   `locations` narrows the sub-accounts; `api_version` changes the `Version` header.
+
+HighLevel's hosted MCP server can be added too, as an MCP capability with config
+`{"url": "https://services.leadconnectorhq.com/mcp/openai/v2/", "guard": "gohighlevel"}` and an OAuth
+connection (it signs in with OAuth only). Its `execute_operation` can run writes, so the guard
+(`integrations/ghl/mcp_guard.py`) lets it run only operations whose id is a read (get, list, search...) with
+no write verb, and refuses every other tool.
+
 ### CLI tools
 
 A CLI capability (kind `cli`) is an executable in `CAPABILITY_BIN_DIR` (config `executable`: a name,
