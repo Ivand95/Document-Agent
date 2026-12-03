@@ -38,6 +38,9 @@ DEFAULTS["code_tool_versions"] = lambda: {
     "id": str(uuid.uuid4()), "status": "pending", "report": {}, "uploaded_at": _now(), "reviewed_by_user": None,
     "reviewed_by": None, "reviewed_at": None, "review_note": None, "self_approved": False,
 }
+DEFAULTS["conversations"] = lambda: {
+    "requirements": {}, "attachment_ids": [], "message_count": 0, "created_at": _now(), "last_used_at": _now(),
+}
 DEFAULTS["skill_versions"] = lambda: {
     "id": str(uuid.uuid4()), "source": "upload", "report": {}, "uploaded_at": _now(), "uploaded_by_user": None,
 }
@@ -229,3 +232,22 @@ class FakeDB:
 
     def __call__(self):  # stands in for registry._db()
         return self
+
+
+class FakeBucket:
+    """Supabase Storage stand-in: objects in a dict (upload, download, remove)."""
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+
+    def upload(self, path, data, options=None):
+        self.objects[path] = bytes(data)
+
+    def download(self, path):
+        if path not in self.objects:
+            raise FileNotFoundError(path)
+        return self.objects[path]
+
+    def remove(self, paths):
+        for path in paths:
+            self.objects.pop(path, None)

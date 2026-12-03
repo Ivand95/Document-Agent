@@ -14,6 +14,7 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 from api import attachments as chat_attachments, auth, chat, me  # noqa: E402
+from api import conversations as chat_conversations  # noqa: E402
 from api.internal import code_tools as internal_code_tools  # noqa: E402
 from api.admin import audit as admin_audit  # noqa: E402
 from api.admin import capabilities as admin_capabilities  # noqa: E402
@@ -26,6 +27,7 @@ from api.admin import rbac as admin_rbac  # noqa: E402
 from api.admin import skills as admin_skills  # noqa: E402
 from api.admin import users as admin_users  # noqa: E402
 from capabilities.registry import sync_native_tools  # noqa: E402
+from conversations import manager as conversation_manager, service as conversation_service  # noqa: E402
 from capabilities.skills.service import sync_builtin as sync_builtin_skills  # noqa: E402
 from core.security import frontend_origins, is_production, validate_settings  # noqa: E402
 from db.db_setup import ensure_database  # noqa: E402
@@ -48,8 +50,13 @@ async def lifespan(_app: FastAPI):
     await asyncio.to_thread(sync_builtin_skills_safely)
     # Importing the agents (LangGraph, clients) takes seconds: do it now, not on the first question
     warm_up = asyncio.create_task(chat.warm_up_graphs())
+    # Chat conversations: idle ones sleep (leave memory), unused ones are deleted (conversations/)
+    if not conversation_service.enabled():
+        log.warning("CAPABILITY_SECRET_KEY is not set: chat conversations are not saved (no reconnecting)")
+    sweeper = asyncio.create_task(conversation_manager.run_sweeper())
     yield
     warm_up.cancel()
+    sweeper.cancel()
 
 
 def sync_native_tools_safely():
@@ -86,6 +93,7 @@ app.add_middleware(
 app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(chat_attachments.router)
+app.include_router(chat_conversations.router)
 app.include_router(admin_ingestion.router)
 app.include_router(admin_users.router)
 app.include_router(admin_rbac.router)

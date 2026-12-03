@@ -75,3 +75,15 @@ def rotate(ciphertext: str) -> str:
         return _fernet().rotate(ciphertext.encode()).decode()
     except InvalidToken:
         raise SecretUnreadable("No se pudo descifrar el secreto con las claves configuradas.") from None
+
+
+def encrypt_bytes(data: bytes) -> bytes:
+    """Any data (chat conversations and their attachments), with the same key; no size limit."""
+    return _fernet().encrypt(data)
+
+
+def decrypt_bytes(token: bytes) -> bytes:
+    try:
+        return _fernet().decrypt(token)
+    except InvalidToken:
+        raise SecretUnreadable("No se pudieron descifrar los datos con las claves configuradas.") from None

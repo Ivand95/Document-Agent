@@ -1,12 +1,15 @@
 """Attachments kept in memory, per user, for a limited time.
 
 - Only their owner can see, use or delete them: another user's id answers like an unknown one.
-- They expire CHAT_ATTACHMENT_TTL_MINUTES after their last use, and are deleted when the last conversation
-  that used them ends (the WebSocket closes).
+- An upload not yet used in a conversation expires CHAT_ATTACHMENT_TTL_MINUTES after its last use.
+- Once a conversation uses it, it is also kept (encrypted) with the conversation in the chat files bucket
+  (conversations/files.py) until the conversation is deleted; this memory copy is dropped when the
+  conversation sleeps and restored (`restore`) when it needs it again.
 - Limits: MAX_PER_USER live attachments per user, STORE_MAX_BYTES in all (an upload past it is refused).
-- In memory only, like the conversations (LangGraph's MemorySaver): a restart drops them, and the API must
-  run as one process (or with sticky sessions) for an attachment to be found by the next request.
+- Uploads not yet in a conversation are in memory only: a restart drops them, and the API must run as one
+  process (or with sticky sessions) for one to be found by the next request.
 """
+import base64
 import os
 import secrets
 import threading
@@ -152,6 +155,42 @@ def release(user_id: str, ids, session_id: str) -> None:
             attachment.sessions.discard(session_id)
             if not attachment.sessions:
                 del _items[attachment.id]
+
+
+def to_record(attachment: Attachment) -> dict:
+    """The attachment as data, to keep with its conversation (embeddings are recomputed when needed)."""
+    return {"id": attachment.id, "filename": attachment.filename, "kind": attachment.kind,
+            "media_type": attachment.media_type, "size_bytes": attachment.size_bytes, "chunks": attachment.chunks,
+            "truncated": attachment.truncated, "removed_sections": attachment.removed_sections,
+            "image": base64.b64encode(attachment.image).decode()}
+
+
+def restore(user_id: str, record: dict) -> Attachment:
+    """Puts a conversation's attachment back in memory (same id). It was accepted on upload, so only the
+    memory limit applies. Raises AttachmentError when the server can't hold it now."""
+    sweep()
+    with _lock:
+        current = _items.get(record["id"])
+        if current is not None and current.user_id == str(user_id):
+            current.expires_at = _now() + TTL_SECONDS
+            return current
+        attachment = Attachment(
+            id=record["id"], user_id=str(user_id), filename=record["filename"], kind=record["kind"],
+            media_type=record["media_type"], size_bytes=record["size_bytes"], chunks=list(record["chunks"]),
+            truncated=record["truncated"], removed_sections=record["removed_sections"],
+            image=base64.b64decode(record["image"]), expires_at=_now() + TTL_SECONDS,
+        )
+        if _used_bytes() + attachment.memory() > STORE_MAX_BYTES:
+            raise AttachmentError("El servidor no puede recibir más archivos en este momento. Intenta de nuevo "
+                                  "más tarde.", 503)
+        _items[attachment.id] = attachment
+        return attachment
+
+
+def drop(user_id: str, ids, conversation_id: str) -> None:
+    """The conversation sleeps or is deleted: its attachments leave memory unless another awake conversation
+    uses them (their kept copies are handled by the conversation)."""
+    release(user_id, ids, conversation_id)
 
 
 def set_embeddings(attachment: Attachment, vectors) -> None:

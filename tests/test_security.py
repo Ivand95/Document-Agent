@@ -348,7 +348,7 @@ class WebSocketSecurityTest(EnvTestCase):
     def test_successful_auth_frame_gets_ready(self):
         with self.client.websocket_connect("/ws/chat") as ws:
             ws.send_json({"type": "auth", "token": security.create_access_token(self.claims)})
-            self.assertEqual(ws.receive_json(), {"type": "ready"})
+            self.assertEqual(ws.receive_json()["type"], "ready")
             ws.send_json({"message": "hola"})
             self.assertEqual(ws.receive_json()["type"], "answer")
 
@@ -380,7 +380,7 @@ class WebSocketSecurityTest(EnvTestCase):
             ws.send_json({"type": "auth", "token": security.create_access_token(self.claims)})
             security.revoke_token(security.decode_token(token))
             ws.send_json({"message": "hola"})
-            self.assertEqual(ws.receive_json(), {"type": "ready"})
+            self.assertEqual(ws.receive_json()["type"], "ready")
             self.assertEqual(ws.receive_json()["type"], "answer")
         self.assertEqual(len(self.graph.calls), 1)
 

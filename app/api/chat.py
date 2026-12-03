@@ -15,6 +15,9 @@ from api.attachments import AttachmentRefused
 from agents.reports import limits as report_limits
 from api.deps import get_access, get_current_user_claims
 from attachments import store as attachment_store
+from attachments.extract import AttachmentError
+from conversations import manager as conversations
+from conversations import requirements
 from capabilities import gateway
 from core import llm
 from core.security import MAX_MESSAGE_CHARS, decode_token, origin_allowed
@@ -189,8 +192,9 @@ async def refuse_socket(websocket: WebSocket, refused: SocketRefused):
         pass
 
 
-async def receive_auth_token(websocket: WebSocket) -> str:
-    """The token from the first frame, which must be {"type": "auth", "token": "<jwt>"} and arrive in time."""
+async def receive_auth_frame(websocket: WebSocket) -> dict:
+    """The first frame, which must be {"type": "auth", "token": "<jwt>"} (optionally with "conversation_id")
+    and arrive in time."""
     try:
         data = await asyncio.wait_for(websocket.receive_text(), timeout=AUTH_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
@@ -203,7 +207,7 @@ async def receive_auth_token(websocket: WebSocket) -> str:
     token = frame.get("token")
     if frame.get("type") != "auth" or not isinstance(token, str) or not token:
         raise SocketRefused(1008, "Could not validate credentials")
-    return token
+    return frame
 
 
 async def authorize_socket(token: str, agent_id: str) -> tuple[dict, Access]:
@@ -231,18 +235,6 @@ async def authorize_socket(token: str, agent_id: str) -> tuple[dict, Access]:
 RATE_LIMITED = "Alcanzaste el máximo de {n} informes por hora. Intenta de nuevo más tarde."
 
 
-def forget_conversation(graph, session_id: str) -> None:
-    """Drops the conversation's state (questions, answers, drafts) from the agent's checkpointer when the
-    conversation ends, so nothing of it stays in memory after the socket closes."""
-    checkpointer = getattr(graph, "checkpointer", None)
-    if checkpointer is None:
-        return
-    try:
-        checkpointer.delete_thread(session_id)
-    except Exception:
-        log.exception("Could not drop the state of session %s", session_id)
-
-
 def report_answer(report: dict) -> dict:
     """The report agent's extra answer fields: sources (tool, operation and period of each output used),
     figures it could not check, and the generated file (WP11; null until then)."""
@@ -250,20 +242,39 @@ def report_answer(report: dict) -> dict:
             "file": report.get("file"), "format": report.get("format"), "skill": report.get("skill")}
 
 
+def ready_frame(live, history: list, warnings: list) -> dict:
+    return {"type": "ready", "conversation_id": live.id, "history": history, "warnings": warnings,
+            "attachments": live.attachments}
+
+
+def used_by_answer(agent_id: str, result: dict, live) -> dict:
+    """What this answer used, for the conversation's reconnect checks."""
+    if agent_id == "reports":
+        report = result.get("report") or {}
+        return requirements.used(agent_id, model=report.get("model"), capabilities=report.get("capabilities") or (),
+                                 data_class=result.get("history_data_class"))
+    return requirements.used(agent_id, attachments=bool(live.attachments))
+
+
 async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     """
-    Client connects to: ws://host/ws/chat (or /ws/chat/audio, /ws/chat/reports), with no token in the URL (URLs end up in
-    access logs). Its first frame must be {"type": "auth", "token": "<jwt>"}, sent within
-    AUTH_TIMEOUT_SECONDS; the server answers {"type": "ready"}, or sends {"type": "error"} and closes the
-    socket (1008, or 1011 when permissions can't be loaded).
+    Client connects to: ws://host/ws/chat (or /ws/chat/audio, /ws/chat/reports), with no token in the URL
+    (URLs end up in access logs). Its first frame must be {"type": "auth", "token": "<jwt>"}, sent within
+    AUTH_TIMEOUT_SECONDS. Add "conversation_id" to go back to a saved conversation (GET /chat/conversations
+    lists them); without it a new conversation starts. The server answers
+    {"type": "ready", "conversation_id", "history": [{"role", "content"}], "warnings": [...], "attachments": [...]},
+    or sends {"type": "error", "content", "code"?} and closes the socket (1008, or 1011 when permissions
+    can't be loaded). Codes: conversation_limit (with "conversations": the user's saved ones; delete one with
+    DELETE /chat/conversations/{id}), conversation_not_found, conversation_unavailable (the user no longer
+    has a model, tool or feature the conversation used), conversations_unavailable. A conversation open in
+    another socket is moved to the new one: the old one gets code conversation_taken_over and is closed (4001).
     The token is checked again before every message (expiry, revocation, permissions).
     A client renews it without reconnecting by sending another {"type": "auth", "token": "<new token>"}.
     MCP servers can be switched off for this conversation with {"type": "mcp_toggle"} (see mcp_frame).
     Documents chat only: a message frame may name files uploaded to POST /chat/attachments,
-    {"message": "...", "attachments": ["<id>"]}; they stay in the conversation for the next questions, every
-    answer lists them ("attachments"), and they are deleted when the conversation ends.
-    The conversation's memory (its earlier questions and answers) lasts only as long as the socket: it is
-    dropped when the socket closes, for whatever reason.
+    {"message": "...", "attachments": ["<id>"]}; they stay in the conversation (kept with it until it is
+    deleted), and every answer lists them ("attachments").
+    Every answer carries the conversation_id. See conversations/ for how long conversations are kept.
     Reports chat only: while it works the server sends {"type": "progress", "stage": "...", "content": "..."}
     frames, and the answer adds sources, unverified, file, format and skill (see report_answer).
     """
@@ -274,7 +285,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     audio, reports = agent_id == "audio", agent_id == "reports"
     await websocket.accept()
     try:
-        token = await receive_auth_token(websocket)
+        first = await receive_auth_frame(websocket)
+        token = first["token"]
         claims, access = await authorize_socket(token, agent_id)
     except SocketRefused as refused:
         await refuse_socket(websocket, refused)
@@ -282,17 +294,33 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     except WebSocketDisconnect:
         return
     department, position = claims["department"], claims["position"]
+
     try:
-        await websocket.send_text(json.dumps({"type": "ready"}))
+        graph = await asyncio.to_thread(get_graph)
+        live, warnings = await conversations.open_conversation(access, agent_id, graph, first.get("conversation_id"),
+                                                               websocket)
+        history = await conversations.history(live)
+    except conversations.ConversationRefused as refused:
+        frame = {"type": "error", "code": refused.code, "content": refused.message}
+        if refused.conversations is not None:
+            frame["conversations"] = refused.conversations
+        try:
+            await websocket.send_text(json.dumps(frame))
+            await websocket.close(code=1008, reason=refused.code)
+        except (WebSocketDisconnect, RuntimeError):
+            pass
+        return
+    except Exception:
+        log.exception("Could not open a conversation")
+        await refuse_socket(websocket, SocketRefused(1011, "Could not open the conversation", UNAVAILABLE))
+        return
+    try:
+        await websocket.send_text(json.dumps(ready_frame(live, history, warnings)))
     except (WebSocketDisconnect, RuntimeError):
+        await conversations.socket_closed(live, websocket)
         return  # the client left during the handshake
 
-    # Each connection is its own conversation: LangGraph keeps its state under this id
-    session_id = str(uuid.uuid4())
-    mcps_off: set = set()  # MCP servers the user switched off in this conversation
-    attached: list = []  # ids of the files attached in this conversation (documents only)
-    graph = None  # set on the first question: its state is dropped when the conversation ends
-    log.info("WS accepted for department '%s' (session %s, audio=%s)", department, session_id, audio)
+    log.info("WS accepted for department '%s' (conversation %s, agent %s)", department, live.id, agent_id)
 
     try:
         while True:
@@ -329,13 +357,16 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 department, position = renewed["department"], renewed["position"]
                 continue
 
+            if live.socket is not websocket:
+                return  # the conversation moved to another socket (it was told so and closed)
+
             if frame.get("type") in ("mcps", "mcp_toggle"):
                 try:
                     access = await socket_access(claims)
                     if access is None:
                         await websocket.close(code=1008, reason="Could not validate credentials")
                         return
-                    await mcp_frame(websocket, frame, access, mcps_off)
+                    await mcp_frame(websocket, frame, access, live.mcps_off)
                 except Exception:
                     log.exception("[%s] could not list the MCP servers", cid)
                     await send_error(websocket, UNAVAILABLE)
@@ -362,55 +393,81 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 await websocket.close(code=1008)
                 return
 
-            attachments = []
-            if not audio and not reports:
-                try:
-                    attachments = chat_attachments.resolve(
-                        access, chat_attachments.valid_ids(frame.get("attachments")), attached)
-                except AttachmentRefused as e:
-                    await send_error(websocket, e.message)
-                    continue
-                attachment_store.claim(attachments, session_id)
-                attached = list(dict.fromkeys(attached + [a.id for a in attachments]))
-            elif frame.get("attachments"):
-                await send_error(websocket, "Esta conversación no admite archivos adjuntos.")
-                continue
-
-            run = {}
-            if reports:
-                limits = report_limits.for_user(access)
-                if not report_limits.take_request(access.user_id, limits["reports_per_hour"]):
-                    await send_error(websocket, RATE_LIMITED.format(n=limits["reports_per_hour"]))
-                    continue
-
-                async def progress(stage: str, content: str):
-                    await websocket.send_text(json.dumps({"type": "progress", "stage": stage, "content": content}))
-
-                run = {"access": access, "claims": claims, "max_tool_calls": limits["max_tool_calls"],
-                       "progress": progress}
-
-            # The question itself is not logged: it can contain member data
-            log.info("[%s] question from department '%s' (%d chars, %d attachments)", cid, department,
-                     len(user_message), len(attachments))
-
-            inputs = agent_inputs(user_message, claims, access, audio, reports)
-            # Agents that use tools read disabled_mcps and leave those servers out (gateway session_off)
-            config = {"configurable": {"thread_id": session_id, "disabled_mcps": sorted(mcps_off),
-                                       **attachment_config(access, attachments), **run}}
-
+            # A conversation that slept while the socket stayed open comes back from the database
             try:
-                with llm.usage_context(user_id=access.user_id, agent_key=agent_id):
-                    graph = get_graph()
-                    result = await graph.ainvoke(inputs, config=config)
+                live = await conversations.ensure_awake(live)
+            except conversations.ConversationRefused as refused:
+                await send_error(websocket, refused.message)
+                await websocket.close(code=1008)
+                return
             except Exception:
-                log.exception("[%s] agent failed", cid)
-                await send_error(websocket, INTERNAL_ERROR.format(cid=cid))
+                log.exception("[%s] could not wake conversation %s", cid, live.id)
+                await send_error(websocket, conversations.UNAVAILABLE)
                 continue
+
+            async with live.lock:
+                attachments = []
+                if not audio and not reports:
+                    try:
+                        await conversations.load_attachments(live)
+                        attachments = chat_attachments.resolve(
+                            access, chat_attachments.valid_ids(frame.get("attachments")), live.attachment_ids)
+                        attachment_store.claim(attachments, live.id)
+                        await conversations.keep_attachments(live, attachments)
+                    except AttachmentRefused as e:
+                        await send_error(websocket, e.message)
+                        continue
+                    except AttachmentError as e:
+                        await send_error(websocket, e.message)
+                        continue
+                    except Exception:
+                        log.exception("[%s] could not load or keep the conversation's attachments", cid)
+                        await send_error(websocket, conversations.UNAVAILABLE)
+                        continue
+                elif frame.get("attachments"):
+                    await send_error(websocket, "Esta conversación no admite archivos adjuntos.")
+                    continue
+
+                run = {}
+                if reports:
+                    limits = report_limits.for_user(access)
+                    if not report_limits.take_request(access.user_id, limits["reports_per_hour"]):
+                        await send_error(websocket, RATE_LIMITED.format(n=limits["reports_per_hour"]))
+                        continue
+
+                    async def progress(stage: str, content: str):
+                        await websocket.send_text(json.dumps({"type": "progress", "stage": stage, "content": content}))
+
+                    run = {"access": access, "claims": claims, "max_tool_calls": limits["max_tool_calls"],
+                           "progress": progress}
+
+                # The question itself is not logged: it can contain member data
+                log.info("[%s] question from department '%s' (%d chars, %d attachments)", cid, department,
+                         len(user_message), len(attachments))
+
+                inputs = agent_inputs(user_message, claims, access, audio, reports)
+                # Agents that use tools read disabled_mcps and leave those servers out (gateway session_off)
+                config = {"configurable": {"thread_id": live.id, "disabled_mcps": sorted(live.mcps_off),
+                                           **attachment_config(access, attachments), **run}}
+
+                try:
+                    with llm.usage_context(user_id=access.user_id, agent_key=agent_id):
+                        result = await graph.ainvoke(inputs, config=config)
+                except Exception:
+                    log.exception("[%s] agent failed", cid)
+                    await send_error(websocket, INTERNAL_ERROR.format(cid=cid))
+                    continue
+
+                try:
+                    await conversations.save(live, user_message, used_by_answer(agent_id, result, live))
+                except Exception:  # the answer is still sent; the conversation is saved again after the next one
+                    log.exception("[%s] could not save conversation %s", cid, live.id)
 
             if reports:
                 result = {"answer": result["report"]["answer"], "report": result["report"]}
             answer = {
                 "type": "answer",
+                "conversation_id": live.id,
                 "content": result.get("answer", "No answer could be generated."),
                 "department_context": department,
                 "position_context": position,
@@ -419,25 +476,22 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
             if reports:
                 answer.update(report_answer(result["report"]))
             elif not audio:
-                # The files this conversation still has (one that expired or was removed is no longer listed)
+                # The files this conversation still has (one that was removed is no longer listed)
                 answer["attachments"] = [a.public() for a in attachments]
             await websocket.send_text(json.dumps(answer))
 
     except WebSocketDisconnect:
-        log.info("Client from department '%s' disconnected (session %s)", department, session_id)
+        log.info("Client from department '%s' disconnected (conversation %s)", department, live.id)
     except Exception:
-        log.exception("Unexpected WebSocket error (session %s)", session_id)
+        log.exception("Unexpected WebSocket error (conversation %s)", live.id)
         try:
-            await send_error(websocket, INTERNAL_ERROR.format(cid=session_id[:8]))
+            await send_error(websocket, INTERNAL_ERROR.format(cid=live.id[:8]))
         except RuntimeError:
             pass  # the client is already gone
         finally:
             await websocket.close(code=1011)
     finally:
-        if attached:
-            attachment_store.release(claims.get("user_id"), attached, session_id)
-        if graph is not None:
-            forget_conversation(graph, session_id)
+        await conversations.socket_closed(live, websocket)
 
 
 @router.websocket("/ws/chat")

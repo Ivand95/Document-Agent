@@ -86,12 +86,39 @@ role or user).
    says which ones the answer used), or `"attachments"` in the body of `POST /chat`.
 3. `GET /chat/attachments` lists the user's files and the limits; `DELETE /chat/attachments/{id}` removes one.
 
-Files live only in the API's memory, for their owner: never on disk or in the database, gone after
-`CHAT_ATTACHMENT_TTL_MINUTES` without use, when the conversation closes, or on a restart (so the API must
-run as one process, as the conversations already require). Long files are cut into pieces and the ones most
+An upload not yet used in a conversation lives only in the API's memory, for its owner, and is gone after
+`CHAT_ATTACHMENT_TTL_MINUTES` without use or on a restart. Once a conversation uses it, it is also kept,
+encrypted, with the conversation in the private Storage bucket (see Chat conversations) until the
+conversation is deleted; removing it with `DELETE /chat/attachments/{id}` takes it out of its conversations
+too. Long files are cut into pieces and the ones most
 relevant to each question are sent (about 12k tokens). Their text is untrusted data: pieces with
 instructions aimed at the model are removed at upload (`removed_sections`), and file names and content are
 never logged.
+
+## Chat conversations
+
+Each user can keep several conversations per agent (documents, calls, reports) and go back to them.
+
+- A conversation is saved after its first answer, then after every answer: its title and state (the
+  questions and answers the agent remembers) encrypted with `CAPABILITY_SECRET_KEY` in the `conversations`
+  table (migration 0016), and its attachments, encrypted, in the private Storage bucket `chat-files`
+  (`CHAT_FILES_BUCKET`; migration 0016 creates `chat-files`, another name must be created by hand, private).
+  Without `CAPABILITY_SECRET_KEY` nothing is saved and conversations end with their socket, as before.
+- At most `CHAT_MAX_CONVERSATIONS_PER_AGENT` (default 3) saved conversations per agent: a new one is refused
+  (`code: conversation_limit`, with the list) until the user deletes one or one expires.
+- With no question for `CHAT_CONVERSATION_SLEEP_MINUTES` (default 30) a conversation sleeps: it leaves memory
+  and is loaded again by its next question or reconnect. It is deleted, with its attachments,
+  `CHAT_CONVERSATION_DELETE_HOURS` (default 48) after its last question or reconnect.
+- `GET /chat/conversations?agent=documents` lists them (title, dates, `delete_at`, messages, attachments,
+  awake or sleeping; never the content); `DELETE /chat/conversations/{id}` deletes one. To reconnect, add
+  `"conversation_id"` to the socket's auth frame; `ready` then carries the `history`, the conversation's
+  `attachments` and `warnings`. One socket per conversation: opening it elsewhere closes the old one.
+- A reconnect is refused (`code: conversation_unavailable`) when the user can no longer use a model,
+  capability or feature the conversation used (e.g. a revoked tool, a disabled model, attachments turned
+  off). A capability at a newer version, or a changed chat model, only adds a warning.
+- Awake conversations are per API process; their saved state is shared through the database. When rotating
+  `CAPABILITY_SECRET_KEY`, keep the old key listed for `CHAT_CONVERSATION_DELETE_HOURS` (conversations are not
+  re-encrypted by `rotate-secrets`).
 
 ## Capabilities (tools, MCP servers, CLIs)
 

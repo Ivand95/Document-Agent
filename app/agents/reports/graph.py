@@ -203,10 +203,10 @@ def _higher(a: str, b: str) -> str:
     return a if data_class_rank(a) >= data_class_rank(b) else b
 
 
-def _finish(text: str, data_class: str = "internal", **extra) -> dict:
-    """Ends the run with a plain answer (no tools were used)."""
+def _finish(text: str, data_class: str = "internal", model: str | None = None, **extra) -> dict:
+    """Ends the run with a plain answer (no tools were used). model: the model that was called, if any."""
     report = {"answer": text, "sources": [], "figures": [], "unverified": [], "file": None, "skill": None,
-              "format": None, **extra}
+              "format": None, "model": model, "capabilities": [], **extra}
     return {"done": True, "report": report, "messages": [AIMessage(content=text)]}
 
 
@@ -380,9 +380,9 @@ async def plan(state: ReportState, config: RunnableConfig = None):
         return _finish(FAILED)
     intent = decided.get("intent")
     if intent in ("clarify", "chat"):
-        return _finish(decided.get("reply") or FAILED, history_class)
+        return _finish(decided.get("reply") or FAILED, history_class, model)
     if not specs:
-        return _finish(NO_TOOLS, history_class)
+        return _finish(NO_TOOLS, history_class, model)
     if decided.get("skill") not in {s.key for s in available}:
         decided["skill"] = ""
     if decided.get("format") not in FORMATS:
@@ -588,7 +588,11 @@ async def answer(state: ReportState, config: RunnableConfig = None):
     text += _sources_markdown(sources)
     report = {"answer": text, "title": draft.get("title"), "sources": sources,
               "figures": draft.get("figures") or [], "unverified": problems, "file": state.get("file"),
-              "skill": state.get("skill") or None, "format": state["plan"].get("format") or None}
+              "skill": state.get("skill") or None, "format": state["plan"].get("format") or None,
+              # What the answer used: a reconnect to this conversation needs them again (conversations)
+              "model": state["model"],
+              "capabilities": sorted({r.capability_key for r in run_results.values()}
+                                     | ({state["skill"]} if state.get("skill") else set()))}
     history_class = _higher(state.get("history_data_class") or "internal", state["data_class"])
     return {"report": report, "messages": [AIMessage(content=text)], "history_data_class": history_class}
 
