@@ -13,10 +13,16 @@ import { apiErrorMessage } from "../../utils/apiError";
 import { useAdmin } from "../adminContext";
 import { DATA_CLASS_LABELS, isUuid } from "../capabilities/capabilityLabels";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { isSuperAdmin } from "../components/permissionMatrix/matrixModel";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDateTime } from "../format";
 import { CodeViewer } from "./CodeViewer";
-import { canReview, parseWarning, testSummary, versionActions } from "./codeReview";
+import {
+  canReview,
+  parseWarning,
+  testSummary,
+  versionActions,
+} from "./codeReview";
 import { STATUS, shortSha } from "./codeToolLabels";
 import { ReviewDialog } from "./ReviewDialog";
 import { useCodeToolVersion, useCodeToolVersions } from "./useCodeTools";
@@ -26,10 +32,22 @@ import "./code-tools.css";
 /** /admin/code-tools/:id/versions/:versionId. Keyed so another version starts fresh. */
 export const VersionReview = () => {
   const { id = "", versionId = "" } = useParams();
-  return <VersionReviewPage key={`${id}:${versionId}`} id={id} versionId={versionId} />;
+  return (
+    <VersionReviewPage
+      key={`${id}:${versionId}`}
+      id={id}
+      versionId={versionId}
+    />
+  );
 };
 
-const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string }) => {
+const VersionReviewPage = ({
+  id,
+  versionId,
+}: {
+  id: string;
+  versionId: string;
+}) => {
   const valid = isUuid(id) && isUuid(versionId);
   const version = useCodeToolVersion(valid ? versionId : null);
   const tool = useCodeToolVersions(valid ? id : null);
@@ -80,13 +98,26 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
   }
   if (v.capability_id !== id) {
     const query = searchParams.toString();
-    return <Navigate to={`/admin/code-tools/${v.capability_id}/versions/${v.id}${query ? `?${query}` : ""}`} replace />;
+    return (
+      <Navigate
+        to={`/admin/code-tools/${v.capability_id}/versions/${v.id}${query ? `?${query}` : ""}`}
+        replace
+      />
+    );
   }
 
   const active = tool.data?.tool.config?.active_version;
   // Rollback needs the active version: hidden until the tool has loaded
-  const actions = { ...versionActions(v, active), ...(tool.data ? {} : { rollback: false }) };
-  const reviewBlock = canReview(v, permissions.user_id);
+  const actions = {
+    ...versionActions(v, active),
+    ...(tool.data ? {} : { rollback: false }),
+  };
+  const access = canReview(
+    v,
+    permissions.user_id,
+    isSuperAdmin(permissions.roles),
+  );
+  const reviewBlock = access.blocked;
   const warnings = v.report.warnings ?? [];
   const tests = v.report.tests;
   const summary = testSummary(v.report);
@@ -139,7 +170,9 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
     void act(async () => {
       const { data } = await retestVersion(token, v.id);
       version.setData((prev) => ({ ...data, files: prev.files }));
-      return data.runner_error ? `El runner sigue sin responder: ${data.runner_error}` : `Pruebas ejecutadas: ${STATUS[data.status].label}.`;
+      return data.runner_error
+        ? `El runner sigue sin responder: ${data.runner_error}`
+        : `Pruebas ejecutadas: ${STATUS[data.status].label}.`;
     });
 
   const rollback = async () => {
@@ -151,7 +184,11 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
     setConfirmRollback(false);
   };
 
-  const reviewButton = (mode: "approve" | "reject", label: string, color: "primary" | "error") => {
+  const reviewButton = (
+    mode: "approve" | "reject",
+    label: string,
+    color: "primary" | "error",
+  ) => {
     const button = (
       <Button
         size="small"
@@ -191,8 +228,12 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
             <h2>
               {manifest.name} · v{v.version}
             </h2>
-            <StatusBadge tone={STATUS[v.status].tone}>{STATUS[v.status].label}</StatusBadge>
-            {v.version === active && <StatusBadge tone="ok">Activa</StatusBadge>}
+            <StatusBadge tone={STATUS[v.status].tone}>
+              {STATUS[v.status].label}
+            </StatusBadge>
+            {v.version === active && (
+              <StatusBadge tone="ok">Activa</StatusBadge>
+            )}
             <Tooltip title={v.sha256}>
               <code tabIndex={0}>sha256 {shortSha(v.sha256)}</code>
             </Tooltip>
@@ -206,7 +247,11 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
             {actions.reject && reviewButton("reject", "Rechazar", "error")}
             {actions.approve && reviewButton("approve", "Aprobar", "primary")}
             {actions.rollback && (
-              <Button size="small" disabled={busy} onClick={() => setConfirmRollback(true)}>
+              <Button
+                size="small"
+                disabled={busy}
+                onClick={() => setConfirmRollback(true)}
+              >
                 Volver a esta versión
               </Button>
             )}
@@ -223,7 +268,9 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
             </Button>
           </p>
         )}
-        {reviewBlock && (actions.approve || actions.reject) && <p className="admin-field-hint">{reviewBlock}</p>}
+        {reviewBlock && (actions.approve || actions.reject) && (
+          <p className="admin-field-hint">{reviewBlock}</p>
+        )}
         {error && (
           <p className="admin-msg admin-msg--error" role="alert">
             {error}
@@ -241,9 +288,13 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
           {fact("Memoria", `${manifest.memory_mb} MB`)}
           {fact(
             "Modelo (ctx.llm)",
-            manifest.llm ? `${manifest.llm.model} · ${manifest.llm.max_calls} llamadas · ${manifest.llm.max_tokens} tokens` : "No usa modelo",
+            manifest.llm
+              ? `${manifest.llm.model} · ${manifest.llm.max_calls} llamadas · ${manifest.llm.max_tokens} tokens`
+              : "No usa modelo",
           )}
-          {manifest.allowed_hosts?.length ? fact("Hosts", manifest.allowed_hosts.join(", ")) : null}
+          {manifest.allowed_hosts?.length
+            ? fact("Hosts", manifest.allowed_hosts.join(", "))
+            : null}
           {fact("Pruebas", manifest.tests.length)}
         </dl>
         <p>{manifest.description}</p>
@@ -259,7 +310,9 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
         )}
         {v.reviewed_by && (
           <p className="admin-field-hint">
-            {v.status === "rejected" ? "Rechazada" : "Aprobada"} por {v.reviewed_by} · {formatDateTime(v.reviewed_at)}
+            {v.status === "rejected" ? "Rechazada" : "Aprobada"} por{" "}
+            {v.reviewed_by} · {formatDateTime(v.reviewed_at)}
+            {v.self_approved ? " (autorrevisión)" : ""}
             {v.review_note ? ` — «${v.review_note}»` : ""}
           </p>
         )}
@@ -267,16 +320,27 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
 
       <section className="admin-card">
         <h3>Avisos del análisis</h3>
-        <p className="admin-field-hint">Los avisos son orientativos: el aislamiento del runner es la barrera de seguridad.</p>
+        <p className="admin-field-hint">
+          Los avisos son orientativos: el aislamiento del runner es la barrera
+          de seguridad.
+        </p>
         {warnings.length === 0 ? (
-          <p className="admin-muted">El análisis no encontró nada que revisar.</p>
+          <p className="admin-muted">
+            El análisis no encontró nada que revisar.
+          </p>
         ) : (
           <ul className="admin-ct-warnings">
             {warnings.map(parseWarning).map((warning, index) => (
               <li key={`${index}:${warning.raw}`}>
                 ⚠{" "}
                 {warning.file && warning.line !== null ? (
-                  <button type="button" className="admin-link-button" onClick={() => openFile(warning.file as string, warning.line)}>
+                  <button
+                    type="button"
+                    className="admin-link-button"
+                    onClick={() =>
+                      openFile(warning.file as string, warning.line)
+                    }
+                  >
                     {warning.file}:{warning.line}
                   </button>
                 ) : null}{" "}
@@ -288,30 +352,35 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
       </section>
 
       <section className="admin-card">
-        <h3>Pruebas {summary && `· ${summary.passed} de ${summary.total} superadas`}</h3>
+        <h3>
+          Pruebas{" "}
+          {summary && `· ${summary.passed} de ${summary.total} superadas`}
+        </h3>
         {tests ? (
           <div className="admin-table-wrap">
-          <table className="admin-table">
-            <caption className="admin-visually-hidden">Resultados de las pruebas</caption>
-            <thead>
-              <tr>
-                <th>Prueba</th>
-                <th>Resultado</th>
-                <th>Problema</th>
-                <th className="admin-col-num">Duración</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tests.map((test, index) => (
-                <tr key={`${index}:${test.name}`}>
-                  <td>{test.name}</td>
-                  <td>{test.ok ? "✔" : "✖"}</td>
-                  <td>{test.problem ?? "—"}</td>
-                  <td className="admin-col-num">{test.duration_ms} ms</td>
+            <table className="admin-table">
+              <caption className="admin-visually-hidden">
+                Resultados de las pruebas
+              </caption>
+              <thead>
+                <tr>
+                  <th>Prueba</th>
+                  <th>Resultado</th>
+                  <th>Problema</th>
+                  <th className="admin-col-num">Duración</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {tests.map((test, index) => (
+                  <tr key={`${index}:${test.name}`}>
+                    <td>{test.name}</td>
+                    <td>{test.ok ? "✔" : "✖"}</td>
+                    <td>{test.problem ?? "—"}</td>
+                    <td className="admin-col-num">{test.duration_ms} ms</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         ) : (
           <p className="admin-muted">Sin resultados: el runner no respondió.</p>
@@ -320,7 +389,14 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
 
       <section className="admin-card">
         <h3>Archivos</h3>
-        <CodeViewer files={v.files ?? {}} warnings={warnings} file={searchParams.get("file")} line={line} jump={jump} onOpen={openFile} />
+        <CodeViewer
+          files={v.files ?? {}}
+          warnings={warnings}
+          file={searchParams.get("file")}
+          line={line}
+          jump={jump}
+          onOpen={openFile}
+        />
       </section>
 
       {review && (
@@ -330,6 +406,7 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
           version={v.version}
           busy={busy}
           error={error}
+          self={access.self}
           onCancel={() => setReview(null)}
           onConfirm={(note) => void submitReview(note)}
         />
@@ -337,7 +414,7 @@ const VersionReviewPage = ({ id, versionId }: { id: string; versionId: string })
       <ConfirmDialog
         open={confirmRollback}
         title={`¿Volver a v${v.version}?`}
-        message="Pasará a ser la versión activa. Ya fue aprobada por otro administrador."
+        message={`Pasará a ser la versión activa. Ya fue aprobada${v.self_approved ? " por quien la subió (autorrevisión)" : " por otro administrador"}.`}
         confirmLabel="Volver a esta versión"
         busy={busy}
         onCancel={() => setConfirmRollback(false)}

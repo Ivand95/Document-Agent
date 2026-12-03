@@ -55,9 +55,25 @@ export const testSummary = (report: VersionReport): { passed: number; total: num
 
 const OTHER_ADMIN = "Otro administrador de herramientas debe revisar esta versión.";
 
-/** Why this admin can't approve or reject the version, or null (the database enforces it too) */
-export const canReview = (version: Pick<CodeToolVersion, "uploaded_by_user">, userId: string): string | null =>
-  !version.uploaded_by_user || version.uploaded_by_user === userId ? OTHER_ADMIN : null;
+export interface ReviewAccess {
+  /** Why this admin can't approve or reject the version, or null */
+  blocked: string | null;
+  /** A super admin reviewing their own upload: only where the backend allows self-approval (testing
+   * environments, ALLOW_SUPER_ADMIN_SELF_APPROVAL). The UI can't know: the backend answers 403 otherwise. */
+  self: boolean;
+}
+
+/** Two people review a version (the backend and the database enforce it too), except a super admin's
+ * self-review in testing environments. */
+export const canReview = (
+  version: Pick<CodeToolVersion, "uploaded_by_user">,
+  userId: string,
+  superAdmin: boolean,
+): ReviewAccess => {
+  if (!version.uploaded_by_user) return { blocked: OTHER_ADMIN, self: false };
+  if (version.uploaded_by_user !== userId) return { blocked: null, self: false };
+  return superAdmin ? { blocked: null, self: true } : { blocked: OTHER_ADMIN, self: false };
+};
 
 export interface VersionActions {
   retest: boolean;

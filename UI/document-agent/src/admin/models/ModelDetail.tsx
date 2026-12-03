@@ -3,7 +3,7 @@ import ArrowBack from "@mui/icons-material/ArrowBack";
 import { Button, CircularProgress, Tab, Tabs } from "@mui/material";
 import { useCallback, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
-import { MAX_QUERY, deleteModel, listModels, updateModel } from "../../utils/api/models";
+import { deleteModel, updateModel } from "../../utils/api/models";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useAdmin } from "../adminContext";
 import { visibleAreas } from "../areas";
@@ -15,7 +15,8 @@ import { StatusBadge } from "../components/StatusBadge";
 import { Toggle } from "../components/Toggle";
 import { useApiResource } from "../useApiResource";
 import { ModelGeneralTab } from "./ModelGeneralTab";
-import { DATA_CLASS_LABELS, providerLabel, splitRef } from "./modelLabels";
+import { DATA_CLASS_LABELS, providerLabel } from "./modelLabels";
+import { findModelByRef } from "./modelRefs";
 import { useModelDetail } from "./useModels";
 import "../components/components.css";
 import "./models.css";
@@ -39,16 +40,7 @@ const ModelDetailPage = ({ id }: { id: string }) => {
   const canAudit = open.includes("audit");
   const detail = useModelDetail(byId ? id : null);
   const loadByRef = useCallback(
-    (signal: AbortSignal) => {
-      const parts = splitRef(id);
-      if (!parts) return Promise.resolve({ match: null });
-      // The backend caps q at MAX_QUERY characters (model ids go up to 150): search a prefix, match the exact ref
-      return listModels(
-        token,
-        { provider: parts.provider, enabled: null, q: parts.modelId.slice(0, MAX_QUERY), limit: 500, offset: 0 },
-        signal,
-      ).then(({ data }) => ({ match: data.models.find((m) => m.ref === id) ?? null }));
-    },
+    (signal: AbortSignal) => findModelByRef(token, id, signal).then((match) => ({ match })),
     [token, id],
   );
   const byRef = useApiResource(byId ? null : `ref:${id}`, loadByRef);

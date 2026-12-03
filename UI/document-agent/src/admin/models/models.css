@@ -11,6 +11,12 @@
   color: var(--chat-text-muted);
 }
 
+/* A usage row's model that isn't in the allowlist: the ref is the row's label, not a muted subtitle */
+.admin-model-name code.admin-model-ref {
+  font-size: 0.8125rem;
+  color: inherit;
+}
+
 .admin-model-head {
   display: flex;
   flex-wrap: wrap;

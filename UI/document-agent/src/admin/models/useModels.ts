@@ -3,6 +3,7 @@ import { useCallback } from "react";
 import { getModel, getUsage, listModels, listProviders, type ModelsQuery, type UsageGroup } from "../../utils/api/models";
 import { useAdmin } from "../adminContext";
 import { useApiResource } from "../useApiResource";
+import { findModelByRef, resolveRefs } from "./modelRefs";
 
 export const useProviders = () => {
   const { token } = useAdmin();
@@ -29,6 +30,17 @@ export const useModelDetail = (id: string | null) => {
     [token, id],
   );
   return useApiResource(id, load);
+};
+
+/** The model id of each ref (null: not in the allowlist). No refs: nothing to load. */
+export const useModelRefs = (refs: string[]) => {
+  const { token } = useAdmin();
+  const key = [...new Set(refs)].sort().join("\n");
+  const load = useCallback(
+    (signal: AbortSignal) => resolveRefs(key.split("\n"), (ref) => findModelByRef(token, ref, signal)),
+    [token, key],
+  );
+  return useApiResource(key ? `model-refs:${key}` : null, load);
 };
 
 export const useUsage = (month: string, groupBy: UsageGroup) => {

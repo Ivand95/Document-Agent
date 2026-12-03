@@ -74,6 +74,8 @@ export interface CodeToolVersion {
   reviewed_by: string | null;
   reviewed_at: string | null;
   review_note: string | null;
+  /** Reviewed by its own uploader, a super admin (testing environments only) */
+  self_approved?: boolean;
   /** Only from GET /versions/{id}: file name → text */
   files?: Record<string, string>;
   /** Upload / retest: the runner didn't answer (the version stays pending) */
