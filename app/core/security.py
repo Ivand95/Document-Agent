@@ -78,6 +78,8 @@ def validate_settings():
     from capabilities.secrets import setting_problems
 
     problems.extend(setting_problems())
+    if os.getenv("ALLOW_SUPER_ADMIN_SELF_APPROVAL", "false").strip().lower() == "true":
+        problems.append("ALLOW_SUPER_ADMIN_SELF_APPROVAL is for testing: it must not be true in production")
     if problems:
         raise RuntimeError("Unsafe production configuration: " + "; ".join(problems))
 

@@ -66,9 +66,17 @@ class SettingsTest(EnvTestCase):
 
     def test_valid_production_settings_pass(self):
         self.env(APP_ENV="production", JWT_SECRET_KEY=STRONG_SECRET, FRONTEND_URL=f"{FRONT}/, https://b.example.com")
-        self.unset("CAPABILITY_SECRET_KEY")  # whatever the machine's .env holds; its checks are tested apart
+        self.unset("CAPABILITY_SECRET_KEY", "ALLOW_SUPER_ADMIN_SELF_APPROVAL")  # whatever the machine's .env holds
         security.validate_settings()
         self.assertEqual(security.frontend_origins(), [FRONT, "https://b.example.com"])
+
+    def test_self_approval_is_refused_in_production(self):
+        self.env(APP_ENV="production", JWT_SECRET_KEY=STRONG_SECRET, FRONTEND_URL=FRONT,
+                 ALLOW_SUPER_ADMIN_SELF_APPROVAL="true")
+        self.unset("CAPABILITY_SECRET_KEY")
+        with self.assertRaises(RuntimeError) as e:
+            security.validate_settings()
+        self.assertIn("ALLOW_SUPER_ADMIN_SELF_APPROVAL", str(e.exception))
 
     def test_development_does_not_require_anything(self):
         self.env(APP_ENV="development")

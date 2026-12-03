@@ -157,6 +157,44 @@ class LifecycleTest(CodeToolCase):
         r = self.client.post(f"/admin/code-tools/versions/{version['id']}/approve", json={}, headers=self.reviewer)
         self.assertEqual(r.status_code, 409)
 
+    def self_approval(self, value: str):
+        patcher = mock.patch.dict(os.environ, {service.SELF_APPROVAL_ENV: value})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_super_admin_self_approval_only_when_enabled(self):
+        admin = self.rbac.headers("Tecnología", roles=["super_admin"])
+        version = self.upload(headers=admin).json()
+        path = f"/admin/code-tools/versions/{version['id']}"
+        self.self_approval("false")
+        self.assertEqual(self.client.post(f"{path}/approve", json={}, headers=admin).status_code, 403)
+        self.self_approval("true")
+        r = self.client.post(f"{path}/approve", json={}, headers=admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["config"]["active_version"], 1)
+        self.assertTrue(service.get_version(version["id"])["self_approved"])
+        self.assertEqual(self.rbac.audit[-1][0], "code_tool.approve")
+        self.assertTrue(self.rbac.audit[-1][4]["self_approved"])
+
+    def test_self_approval_is_for_super_admins_only(self):
+        self.self_approval("true")
+        version = self.upload().json()  # by a tool_admin
+        path = f"/admin/code-tools/versions/{version['id']}"
+        self.assertEqual(self.client.post(f"{path}/approve", json={}, headers=self.uploader).status_code, 403)
+        self.assertEqual(self.client.post(f"{path}/reject", json={}, headers=self.uploader).status_code, 403)
+        r = self.client.post(f"{path}/approve", json={}, headers=self.reviewer)  # another admin: as always
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(service.get_version(version["id"])["self_approved"])
+        self.assertNotIn("self_approved", self.rbac.audit[-1][4])
+
+    def test_super_admin_may_reject_their_own_upload_when_enabled(self):
+        self.self_approval("true")
+        admin = self.rbac.headers("Tecnología", roles=["super_admin"])
+        version = self.upload(headers=admin).json()
+        r = self.client.post(f"/admin/code-tools/versions/{version['id']}/reject", json={}, headers=admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((r.json()["status"], r.json()["self_approved"]), ("rejected", True))
+
     def test_nobody_approves_their_own_upload(self):
         version = self.upload().json()
         path = f"/admin/code-tools/versions/{version['id']}"

@@ -2,7 +2,8 @@
 
 Everything needs `admin` on the `code_tools` admin area (the tool_admin role). Any tool admin uploads;
 a version becomes active only when a tool admin other than its uploader approves it (also enforced by the
-database). Reviewers read the files and the validation report (warnings, test results) here. Enabling the
+database). For testing, ALLOW_SUPER_ADMIN_SELF_APPROVAL=true lets a super_admin review their own upload
+(recorded as self_approved on the version and in the audit log; refused in production). Reviewers read the files and the validation report (warnings, test results) here. Enabling the
 tool and granting it are in /admin/capabilities and the permission matrix.
 """
 import uuid
@@ -10,11 +11,12 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Request
 from postgrest.exceptions import APIError
 
-from api.deps import require
+from api.deps import get_access, require
 from capabilities import registry
 from capabilities.code_tools import package, service
 from models.code_tools import Review, Rollback
 from rbac import audit
+from rbac.model import Access
 
 router = APIRouter(prefix="/admin/code-tools")
 
@@ -108,29 +110,36 @@ async def retest_endpoint(version_id: uuid.UUID, claims: dict = Depends(require_
 
 
 @router.post("/versions/{version_id}/approve")
-def approve_endpoint(version_id: uuid.UUID, request: Review, claims: dict = Depends(require_code_tools_admin)):
-    """By a tool admin other than the uploader; the version becomes the active one."""
+def approve_endpoint(version_id: uuid.UUID, request: Review, claims: dict = Depends(require_code_tools_admin),
+                     actor: Access = Depends(get_access)):
+    """By a tool admin other than the uploader; the version becomes the active one. With
+    ALLOW_SUPER_ADMIN_SELF_APPROVAL=true (testing only), a super_admin may approve their own upload."""
     try:
-        capability = service.approve(version_id, claims.get("user_id"), by(claims), request.note)
+        capability = service.approve(version_id, claims.get("user_id"), by(claims), request.note,
+                                     super_admin=actor.is_super_admin)
     except service.NotAllowed as e:
         not_allowed(e)
     except APIError as e:  # the database's own two-person check
         if getattr(e, "code", None) == "23514":
             raise HTTPException(status_code=403, detail="Otro administrador de herramientas debe revisar esta versión.")
         raise
+    approved = service.get_version(version_id) or {}
     audit.record(claims, "code_tool.approve", "capability", capability["key"],
-                 details={"version": capability["config"]["active_version"]})
+                 details={"version": capability["config"]["active_version"],
+                          **({"self_approved": True} if approved.get("self_approved") else {})})
     return capability
 
 
 @router.post("/versions/{version_id}/reject")
-def reject_endpoint(version_id: uuid.UUID, request: Review, claims: dict = Depends(require_code_tools_admin)):
+def reject_endpoint(version_id: uuid.UUID, request: Review, claims: dict = Depends(require_code_tools_admin),
+                    actor: Access = Depends(get_access)):
     try:
-        version = service.reject(version_id, claims.get("user_id"), by(claims), request.note)
+        version = service.reject(version_id, claims.get("user_id"), by(claims), request.note,
+                                 super_admin=actor.is_super_admin)
     except service.NotAllowed as e:
         not_allowed(e)
     audit.record(claims, "code_tool.reject", "capability", str(version["capability_id"]),
-                 details={"version": version["version"]})
+                 details={"version": version["version"], **({"self_approved": True} if version.get("self_approved") else {})})
     return {k: v for k, v in version.items() if k != "files"}
 
 

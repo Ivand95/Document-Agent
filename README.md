@@ -203,6 +203,9 @@ test's `llm_responses`). A version becomes active only when another tool admin a
 is a new version, and `POST /admin/code-tools/{id}/rollback` returns to an earlier approved one. At run time
 `ctx.llm` goes back through the app's model gateway with a short-lived per-run token. The runner's
 libraries are `tool_runner/requirements.txt` (empty: standard library only, until the list is agreed).
+For testing, `ALLOW_SUPER_ADMIN_SELF_APPROVAL=true` lets a `super_admin` approve or reject their own
+upload (migration 0015: the version is marked `self_approved`, also in the audit log). The API refuses to
+start in production with it on.
 
 ### Prompt tools
 

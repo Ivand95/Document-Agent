@@ -36,7 +36,7 @@ DEFAULTS = {
 DEFAULTS["user_admin_departments"] = lambda: {"created_at": _now(), "created_by": "system"}
 DEFAULTS["code_tool_versions"] = lambda: {
     "id": str(uuid.uuid4()), "status": "pending", "report": {}, "uploaded_at": _now(), "reviewed_by_user": None,
-    "reviewed_by": None, "reviewed_at": None, "review_note": None,
+    "reviewed_by": None, "reviewed_at": None, "review_note": None, "self_approved": False,
 }
 DEFAULTS["skill_versions"] = lambda: {
     "id": str(uuid.uuid4()), "source": "upload", "report": {}, "uploaded_at": _now(), "uploaded_by_user": None,
