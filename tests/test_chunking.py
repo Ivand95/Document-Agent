@@ -6,9 +6,9 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
-import audio_ingestion  # noqa: E402
-import config  # noqa: E402
-import indexer  # noqa: E402
+from ingestion import audio_ingestion  # noqa: E402
+from core import config  # noqa: E402
+from ingestion import indexer  # noqa: E402
 
 
 class AsrModelTest(unittest.TestCase):
@@ -109,7 +109,7 @@ class FakeEmbeddings:
 class EmbeddingBatchTest(unittest.TestCase):
     def service(self, fake):
         svc = object.__new__(config.EmbeddingService)
-        svc.service, svc.client = "openai", SimpleNamespace(embeddings=fake)
+        svc.service, svc.model, svc.client = "openai", "test-embedding", SimpleNamespace(embeddings=fake)
         return svc
 
     def test_batches_and_keeps_order(self):

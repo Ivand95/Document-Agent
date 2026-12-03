@@ -1,0 +1,68 @@
+.admin-user-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-user-cell small {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.admin-row--muted td {
+  opacity: 0.6;
+}
+
+.admin-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 6px 16px;
+  margin: 16px 0 0;
+  font-size: 0.875rem;
+}
+
+.admin-facts dt {
+  color: var(--chat-text-muted);
+}
+
+.admin-facts dd {
+  margin: 0;
+}
+
+.admin-effective-list {
+  margin: 4px 0;
+  padding-left: 18px;
+  font-size: 0.8125rem;
+}
+
+.admin-effective-list code {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.admin-departments {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.admin-departments li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.admin-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.admin-inline .admin-input {
+  min-width: 220px;
+}

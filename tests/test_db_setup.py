@@ -7,9 +7,12 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 
-import db_setup  # noqa: E402
+from db import db_setup  # noqa: E402
 
 DIM = db_setup.EMBEDDING_DIM
+
+
+ALL_MIGRATIONS = [p.stem for p in db_setup.migration_files()]
 
 
 def unit_vector(i):
@@ -172,7 +175,7 @@ class PostgresIntegrationTest(unittest.TestCase):
 
     def test_fresh_database_gets_tables_functions_and_working_search(self):
         applied = db_setup.apply_migrations(self.dsn)
-        self.assertEqual(applied, ["0001_vector_search", "0002_deny_by_default", "0003_ingestion_admin"])
+        self.assertEqual(applied, ALL_MIGRATIONS)
 
         with self.connect() as c:
             self.fill(c)
@@ -309,7 +312,7 @@ class PostgresIntegrationTest(unittest.TestCase):
         self.use_schema("public")
         with self.connect() as c:  # another app already owns a table and a migrations-like table in public
             c.execute("create table public.schema_migrations (version text)")
-        self.assertEqual(db_setup.apply_migrations(self.dsn), ["0001_vector_search", "0002_deny_by_default", "0003_ingestion_admin"])
+        self.assertEqual(db_setup.apply_migrations(self.dsn), ALL_MIGRATIONS)
         with self.connect() as c:
             self.fill(c)
             self.assertEqual([h[0] for h in self.search(c, 0, categories=["HR"])], ["vacaciones"])
@@ -347,7 +350,336 @@ class PostgresIntegrationTest(unittest.TestCase):
 
         with ThreadPoolExecutor(4) as pool:
             results = list(pool.map(lambda _: db_setup.apply_migrations(self.dsn), range(4)))
-        self.assertEqual(sorted(len(r) for r in results), [0, 0, 0, 2])  # one runner applies both migrations
+        self.assertEqual(sorted(len(r) for r in results), [0, 0, 0, len(ALL_MIGRATIONS)])  # one runner applies them all
+
+    # --- Users (0004) ---
+    def upsert(self, c, oid="oid-1", email="Ana@Coop.test", department="IT", position="Analista", default="active"):
+        return c.execute(
+            f"select user_id, user_status, user_perm_version, created from {self.schema}.upsert_m365_user(%s, %s, %s, %s, %s, %s)",
+            (oid, email, "Ana", department, position, default),
+        ).fetchone()
+
+    def test_first_login_registers_and_later_logins_refresh_the_profile(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            user_id, status, version, created = self.upsert(c, default="pending")
+            self.assertEqual((status, version, created), ("pending", 1, True))
+
+            again = self.upsert(c, email="ana.nueva@coop.test", department="  ", position="GR - Ventas", default="active")
+            self.assertEqual(again, (user_id, "pending", 1, False))  # the status is never changed by a login
+            row = c.execute(f"select email, department, position, first_login_at <= last_login_at "
+                            f"from {self.schema}.users where id = %s", (user_id,)).fetchone()
+            self.assertEqual(row, ("ana.nueva@coop.test", None, "GR - Ventas", True))
+
+            for bad in ({"oid": " "}, {"default": "disabled"}):
+                with self.assertRaises(psycopg.errors.RaiseException):
+                    self.upsert(c, **bad)
+
+    def test_an_email_moved_to_another_account_is_released(self):
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            old_id = self.upsert(c, oid="old", email="ventas@coop.test")[0]
+            new_id = self.upsert(c, oid="new", email="VENTAS@coop.test")[0]
+            emails = dict(c.execute(f"select id, email from {self.schema}.users").fetchall())
+            self.assertEqual(emails, {old_id: None, new_id: "ventas@coop.test"})
+
+    def test_status_changes_bump_perm_version_only_when_they_change_something(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            user_id = self.upsert(c)[0]
+            change = lambda status: c.execute(  # noqa: E731
+                f"select user_status, user_perm_version from {self.schema}.set_user_status(%s, %s, 'admin')",
+                (user_id, status),
+            ).fetchone()
+            self.assertEqual(change("disabled"), ("disabled", 2))
+            self.assertEqual(change("disabled"), ("disabled", 2))
+            self.assertEqual(change("active"), ("active", 3))
+            self.assertIsNone(c.execute(
+                f"select * from {self.schema}.set_user_status(gen_random_uuid(), 'active', 'admin')").fetchone())
+            with self.assertRaises(psycopg.errors.CheckViolation):
+                change("root")
+
+    def test_only_the_service_role_can_register_users(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            self.assertTrue(self.upsert(c)[3])
+            c.execute("reset role")
+            for role in ("anon", "authenticated"):
+                c.execute(f"set role {role}")
+                with self.assertRaises(psycopg.errors.InsufficientPrivilege, msg=role):
+                    self.upsert(c, oid=f"x-{role}")
+                c.execute("reset role")
+
+    # --- RBAC (0005) ---
+    def seeded_policy(self, c):
+        from rbac.model import Mapping, Policy, Role, Rule
+
+        q = lambda sql: c.execute(sql.replace("@", self.schema + ".")).fetchall()  # noqa: E731
+        roles = {str(r[0]): Role(str(r[0]), r[1], r[2], r[3], r[4]) for r in q("select id, key, name, description, is_system from @roles")}
+        mappings = tuple(Mapping(str(m[0]), m[1], m[2], str(m[3])) for m in q("select id, kind, value, role_id from @role_mappings"))
+        rules = {}
+        for p in q("select id, subject_type, subject_id, resource_type, resource_id, action, effect, constraints "
+                   "from @permissions where subject_type = 'role'"):
+            rules.setdefault(str(p[2]), []).append(Rule(str(p[0]), *p[1:2], str(p[2]), *p[3:]))
+        return Policy(roles, mappings, {k: tuple(v) for k, v in rules.items()})
+
+    def test_rbac_seed_reproduces_the_old_rules(self):
+        from core.config import DEPARTMENT_LIST, get_department_categories
+        from rbac.model import Access, Subject
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")  # read the way the backend reads it
+            policy = self.seeded_policy(c)
+        for department in (*DEPARTMENT_LIST, None, "", "Desconocido"):
+            for position in (None, "", "Analista", "GR - Director", "gr - x", " GR - x"):
+                access = Access(Subject("u", "active", 1, department, position), policy)
+                self.assertEqual(sorted(access.doc_categories()), sorted(set(get_department_categories(department, position))))
+                self.assertEqual(access.can("use", "agent", "audio"), bool(position and position.startswith("GR -")))
+                self.assertEqual(bool(access.allowed_ids("admin", "admin_area")), department == "Tecnología")
+
+    def test_rbac_changes_bump_perm_version_and_follow_deleted_roles(self):
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            user_id, other = self.upsert(c)[0], self.upsert(c, oid="oid-2", email="b@coop.test")[0]
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            version = lambda u=user_id: q("select perm_version from @@users where id = %s", u)[0][0]  # noqa: E731
+            role = q("select id from @@roles where key = 'audio_user'")[0][0]
+            q("insert into @@user_roles (user_id, role_id, granted_by) values (%s, %s, 'x') returning 1", user_id, role)
+            self.assertEqual(version(), 2)
+            q("insert into @@permissions (subject_type, subject_id, resource_type, resource_id, action) "
+              "values ('user', %s, 'agent', 'audio', 'use') returning 1", user_id)
+            self.assertEqual(version(), 3)
+            q("update @@permissions set effect = 'deny' where subject_id = %s returning 1", user_id)
+            self.assertEqual(version(), 4)  # once per change
+            q("insert into @@permissions (subject_type, subject_id, resource_type, resource_id, action) "
+              "values ('role', %s, 'model', 'x', 'use') returning 1", role)
+            self.assertEqual((version(), version(other)), (5, 1))  # only holders of the role
+
+            custom = q("insert into @@roles (key, name) values ('contadores', 'C') returning id")[0][0]
+            q("insert into @@user_roles (user_id, role_id, granted_by) values (%s, %s, 'x') returning 1", other, custom)
+            q("insert into @@permissions (subject_type, subject_id, resource_type, resource_id, action) "
+              "values ('role', %s, 'agent', 'audio', 'use') returning 1", custom)
+            q("delete from @@roles where id = %s returning 1", custom)
+            self.assertEqual(q("select count(*) from @@permissions where subject_id = %s", custom)[0][0], 0)
+            self.assertEqual(q("select count(*) from @@user_roles where role_id = %s", custom)[0][0], 0)
+            q("insert into @@audit_log (user_id, action) values (%s, 'test') returning id", user_id)
+
+    def test_only_the_service_role_reads_rbac_tables(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            for role in ("anon", "authenticated"):
+                c.execute(f"set role {role}")
+                for table in ("roles", "user_roles", "role_mappings", "permissions", "audit_log",
+                              "capabilities", "capability_operations", "connections",
+                              "llm_providers", "llm_models", "llm_usage"):
+                    with self.assertRaises(psycopg.errors.InsufficientPrivilege, msg=(role, table)):
+                        c.execute(f"select 1 from {self.schema}.{table}")
+                c.execute("reset role")
+
+    # --- Capability registry (0006) ---
+    def test_capability_registry_rules(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            user_id = self.upsert(c)[0]
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            version = lambda: q("select perm_version from @@users where id = %s", user_id)[0][0]  # noqa: E731
+
+            # The admin role manages the registry
+            self.assertEqual(q("select count(*) from @@permissions p join @@roles r on r.id = p.subject_id "
+                               "where r.key = 'admin' and p.resource_type = 'admin_area' "
+                               "and p.resource_id = 'capabilities' and p.action = 'admin'")[0][0], 1)
+
+            cap = q("insert into @@capabilities (key, kind, name) values ('ads', 'mcp', 'Ads') "
+                    "returning id, enabled, data_class, risk")[0]
+            self.assertEqual(cap[1:], (False, "sensitive", "read"))  # everything new starts closed
+            q("insert into @@capability_operations (capability_id, operation) values (%s, 'get_insights') "
+              "returning enabled, read_only", cap[0])
+            self.assertEqual(q("select enabled, read_only from @@capability_operations")[0], (False, False))
+            conn_id = q("insert into @@connections (capability_id, name, auth_type) values (%s, 'main', 'token') "
+                        "returning id", cap[0])[0][0]
+            q("insert into @@connections (capability_id, name, auth_type) values (null, 'openrouter', 'token') "
+              "returning id")
+            for sql in ("insert into @@connections (capability_id, name, auth_type) values (null, 'openrouter', 'token')",
+                        "insert into @@connections (capability_id, name, auth_type) values ('%s', 'main', 'token')"
+                        % cap[0],
+                        "insert into @@capabilities (key, kind, name) values ('ads', 'cli', 'x')"):
+                with self.assertRaises(psycopg.errors.UniqueViolation, msg=sql):
+                    with c.transaction():
+                        q(sql + " returning 1")
+            for sql in ("insert into @@capabilities (key, kind, name) values ('Bad Key', 'mcp', 'x')",
+                        "insert into @@capabilities (key, kind, name) values ('okkey', 'plugin', 'x')",
+                        "insert into @@capabilities (key, kind, name, config) values ('okkey', 'mcp', 'x', '[]')",
+                        "insert into @@capability_operations (capability_id, operation) values ('%s', 'bad op')"
+                        % cap[0],
+                        "update @@connections set status = 'great'",
+                        "update @@capabilities set key = 'renamed'"):
+                with self.assertRaises(psycopg.errors.CheckViolation, msg=sql):
+                    with c.transaction():
+                        q(sql + " returning 1")
+
+            q("insert into @@permissions (subject_type, subject_id, resource_type, resource_id, action) "
+              "values ('user', %s, 'capability', 'ads', 'use') returning 1", user_id)
+            self.assertEqual(version(), 2)
+            q("delete from @@capabilities where id = %s returning 1", cap[0])
+            for table in ("capability_operations", "connections where capability_id is not null", "permissions "
+                          "where resource_type = 'capability' and resource_id = 'ads'"):
+                self.assertEqual(q(f"select count(*) from @@{table}")[0][0], 0, table)
+            self.assertEqual(version(), 3)  # the dropped grant bumps the user's version
+            self.assertEqual(q("select count(*) from @@connections where id = %s", conn_id)[0][0], 0)
+
+    # --- LLM models (0007) ---
+    def test_llm_model_allowlist_rules(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            user_id = self.upsert(c)[0]
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            providers = dict(q("select key, enabled from @@llm_providers"))
+            self.assertEqual(providers, {"openai": True, "openrouter": False})
+            self.assertEqual(q("select count(*) from @@permissions p join @@roles r on r.id = p.subject_id "
+                               "where r.key = 'admin' and p.resource_id = 'models'")[0][0], 1)
+            openrouter = q("select id from @@llm_providers where key = 'openrouter'")[0][0]
+            model = q("insert into @@llm_models (provider_id, model_id) values (%s, 'vendor/x') "
+                      "returning id, enabled, max_data_class, routing", openrouter)[0]
+            self.assertEqual(model[1:], (False, "internal", {"data_collection": "deny"}))
+            for sql in ("update @@llm_models set model_id = 'vendor/y'",
+                        "update @@llm_models set max_data_class = 'secret'",
+                        "update @@llm_models set price_in = -1",
+                        "insert into @@llm_usage (provider, model, outcome) values ('openai', 'openai:x', 'maybe')"):
+                with self.assertRaises(psycopg.errors.CheckViolation, msg=sql):
+                    with c.transaction():
+                        q(sql + " returning 1")
+            with self.assertRaises(psycopg.errors.UniqueViolation):
+                with c.transaction():
+                    q("insert into @@llm_models (provider_id, model_id) values (%s, 'vendor/x') returning 1", openrouter)
+
+            # The key lives in a connection with no capability; deleting it unlinks the provider
+            conn = q("insert into @@connections (name, auth_type) values ('llm:openrouter', 'token') returning id")[0][0]
+            q("update @@llm_providers set connection_id = %s where id = %s returning 1", conn, openrouter)
+            q("delete from @@connections where id = %s returning 1", conn)
+            self.assertIsNone(q("select connection_id from @@llm_providers where id = %s", openrouter)[0][0])
+
+            q("insert into @@permissions (subject_type, subject_id, resource_type, resource_id, action) "
+              "values ('user', %s, 'model', 'openrouter:vendor/x', 'use') returning 1", user_id)
+            q("insert into @@llm_usage (user_id, provider, model, tokens_in, cost_usd, cost_source) "
+              "values (%s, 'openrouter', 'openrouter:vendor/x', 5, 0.01, 'provider') returning id", user_id)
+            q("delete from @@llm_models where id = %s returning 1", model[0])
+            self.assertEqual(q("select count(*) from @@permissions where resource_type = 'model' "
+                               "and resource_id = 'openrouter:vendor/x'")[0][0], 0)
+            self.assertEqual(q("select count(*) from @@llm_usage")[0][0], 1)  # usage history stays
+
+    def test_prompt_tool_test_results(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            areas = q("select r.key from @@permissions p join @@roles r on r.id = p.subject_id "
+                      "where p.resource_type = 'admin_area' and p.resource_id = 'prompt_tools' order by 1")
+            self.assertEqual([a[0] for a in areas], ["admin", "tool_admin"])
+            tool = q("insert into @@capabilities (key, kind, name, data_class) values ('classify', 'prompt_tool', "
+                     "'Clasificar', 'internal') returning id, last_test")[0]
+            self.assertIsNone(tool[1])
+            q("update @@capabilities set last_test = '{\"version\": 1, \"ok\": true}' where id = %s returning 1",
+              tool[0])
+            with self.assertRaises(psycopg.errors.CheckViolation):
+                with c.transaction():
+                    q("update @@capabilities set last_test = '[1]' where id = %s returning 1", tool[0])
+
+    def test_department_admins(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            user_id = self.upsert(c)[0]
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            grant = q("select p.resource_id, p.constraints from @@permissions p join @@roles r on r.id = p.subject_id "
+                      "where r.key = 'department_admin'")
+            self.assertEqual(grant, [("users", {"scope": "departments"})])
+            q("insert into @@user_admin_departments (user_id, department) values (%s, 'Comercial') returning 1", user_id)
+            for sql in ("insert into @@user_admin_departments (user_id, department) values (%s, 'Comercial')",
+                        "insert into @@user_admin_departments (user_id, department) values (%s, '  ')"):
+                with self.assertRaises((psycopg.errors.UniqueViolation, psycopg.errors.CheckViolation), msg=sql):
+                    with c.transaction():
+                        q(sql + " returning 1", user_id)
+            q("delete from @@users where id = %s returning 1", user_id)
+            self.assertEqual(q("select count(*) from @@user_admin_departments")[0][0], 0)
+
+    def test_manager_assignable_roles_are_seeded_once(self):
+        db_setup.apply_migrations(self.dsn)
+        migration = db_setup.MIGRATIONS_DIR / "0010_manager_assignable_roles.sql"
+        with self.connect() as c:
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            marked = q("select key from @@roles where manager_assignable order by key")
+            self.assertEqual([m[0] for m in marked], ["audio_user", "report_user"])
+            q("update @@roles set manager_assignable = false where key = 'report_user' returning 1")
+            c.execute(db_setup.render(migration.read_text(), "public"))  # a re-run keeps the admin's choice
+            marked = q("select key from @@roles where manager_assignable order by key")
+            self.assertEqual([m[0] for m in marked], ["audio_user"])
+
+    def test_cli_commands_column(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            cap = q("insert into @@capabilities (key, kind, name) values ('meta_cli', 'cli', 'Meta') returning id")[0][0]
+            q("insert into @@capability_operations (capability_id, operation, command) "
+              "values (%s, 'insights', '[\"insights\", \"{account}\"]') returning 1", cap)
+            self.assertEqual(q("select command from @@capability_operations")[0][0], ["insights", "{account}"])
+            with self.assertRaises(psycopg.errors.CheckViolation):
+                with c.transaction():
+                    q("update @@capability_operations set command = '{\"a\": 1}' returning 1")
+
+    def test_code_tool_versions_rules(self):
+        import psycopg
+
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            c.execute("set role service_role")
+            uploader = self.upsert(c, oid="oid-up", email="up@coop.test")[0]
+            reviewer = self.upsert(c, oid="oid-rev", email="rev@coop.test")[0]
+            q = lambda sql, *a: c.execute(sql.replace("@@", self.schema + "."), a).fetchall()  # noqa: E731
+            cap = q("insert into @@capabilities (key, kind, name) values ('count_words', 'code_tool', 'C') returning id")[0][0]
+            version = q("insert into @@code_tool_versions (capability_id, version, manifest, files, sha256, "
+                        "uploaded_by_user, uploaded_by) values (%s, 1, '{}', '{\"handler.py\": \"x\"}', %s, %s, 'up') "
+                        "returning id", cap, "a" * 64, uploader)[0][0]
+            for sql, args in (
+                ("update @@code_tool_versions set status = 'approved', reviewed_by_user = %s, reviewed_by = 'up', "
+                 "reviewed_at = now() where id = %s", (uploader, version)),  # the uploader approving
+                ("update @@code_tool_versions set status = 'approved' where id = %s", (version,)),  # no reviewer
+                ("update @@code_tool_versions set files = '{}' where id = %s", (version,)),  # code changed
+            ):
+                with self.assertRaises(psycopg.errors.CheckViolation, msg=sql):
+                    with c.transaction():
+                        q(sql + " returning 1", *args)
+            q("update @@code_tool_versions set status = 'approved', reviewed_by_user = %s, reviewed_by = 'rev', "
+              "reviewed_at = now() where id = %s returning 1", reviewer, version)
+            with self.assertRaises(psycopg.errors.UniqueViolation):
+                with c.transaction():
+                    q("insert into @@code_tool_versions (capability_id, version, manifest, files, sha256, uploaded_by) "
+                      "values (%s, 1, '{}', '{}', %s, 'x') returning 1", cap, "b" * 64)
+            q("delete from @@capabilities where id = %s returning 1", cap)
+            self.assertEqual(q("select count(*) from @@code_tool_versions")[0][0], 0)
 
 
 if __name__ == "__main__":

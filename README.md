@@ -16,26 +16,263 @@ $ cp env.example .env
 
 ## ... fill .env.local accordingly ...
 
-$ uv run app/agent.py 
+$ uv run uvicorn main:app --app-dir app --reload
+```
+
+## Layout
+
+`app/` is the import root (it is on `PYTHONPATH` in the Dockerfile, the jobs and the tests), so modules
+import each other as `from core.config import ...`.
+
+```
+app/
+  main.py         FastAPI app: lifespan, middleware, routers
+  api/            routers: auth, chat (HTTP + WebSocket), me, admin/{ingestion,users,rbac,audit,capabilities};
+                  deps.py holds the auth and permission dependencies (require(action, type, id))
+  core/           config, security (JWT, sessions), llm, prompt_safety
+  agents/         common/rag.py, documents/graph.py, audio/graph.py (LangGraph pipelines)
+  integrations/   m365.py (Microsoft login and Graph profile)
+  users/          users registered by their Microsoft 365 login
+  rbac/           roles, permissions and audit log: evaluation (model.py), data (service.py), bootstrap CLI
+  capabilities/   registry of tools, MCP servers and CLIs (registry.py), the gateway every call goes through
+                  (gateway.py), encrypted connection secrets, native tools shipped in capabilities/tools/
+  ingestion/      SharePoint sync, document and audio indexers, ingestion panel state, nightly window
+  db/             db_setup.py and SQL migrations
+  models/         pydantic request/response schemas
+jobs/indexing.py  indexer service entry point
+```
+
+## Running the API:
+
+```bash
+$ uv run uvicorn main:app --app-dir app --reload
 ```
 
 ## Running Indexer:
 
 ```bash
-$ uv run app/indexer.py - Manual indexing.
+$ uv run python jobs/indexing.py                          # indexer service (nightly window)
+$ PYTHONPATH=app uv run python -m ingestion.indexer       # manual document indexing
+$ PYTHONPATH=app uv run python -m db.db_setup --check     # check the Supabase setup
 ```
 
-## Running Agent:
+## Access control (RBAC)
+
+Users are registered by their first Microsoft 365 login. What they may do comes from roles: the ones that
+follow from their department or position (`/admin/rbac/mappings`, e.g. `GR -` -> `manager`), the
+`everyone` role `employee`, and roles given by hand. Migration 0005 seeds the rules that were hard-coded
+before (department -> document category, managers, Tecnología as admin), so nothing changes on deploy.
+Deny by default; an explicit deny beats an allow; a user's own permissions override their roles'.
 
 ```bash
-$ uv run app/agent.py dev - Development and Debugging
-$ uv run app/agent.py console - Console only.
-$ uv run app/agent.py start - Production version.
+$ PYTHONPATH=app uv run python -m rbac.cli grant-super-admin persona@cooperativa.com  # after their first login
+$ PYTHONPATH=app uv run python -m rbac.cli effective persona@cooperativa.com          # why they can/can't
 ```
+
+## Chat attachments
+
+In the documents chat users can attach files and ask about them, alone or together with the internal
+documents. Allowed: PDF, DOCX, XLSX, PPTX (read with Docling, OCR off unless `CHAT_ATTACHMENT_PDF_OCR`),
+TXT, MD, CSV, and PNG/JPG images (sent to the chat model as images). It needs `use` on the feature
+`chat_attachments` (migration 0013 grants it to everyone through `employee`; a deny rule turns it off for a
+role or user).
+
+1. `POST /chat/attachments?filename=informe.pdf` with the file's bytes as the body → `201` with
+   `{id, filename, kind, size_bytes, chars, truncated, removed_sections, expires_at}`. Errors: 413 (too
+   big), 415 (type not allowed, or content that doesn't match the extension), 422 (no readable text, a
+   damaged or protected file), 429 (too many live attachments), 503 (busy).
+2. Name it in a message: WebSocket frame `{"message": "...", "attachments": ["<id>"]}` (it stays in the
+   conversation; every answer lists the conversation's files in `attachments`, and `content.attachments`
+   says which ones the answer used), or `"attachments"` in the body of `POST /chat`.
+3. `GET /chat/attachments` lists the user's files and the limits; `DELETE /chat/attachments/{id}` removes one.
+
+Files live only in the API's memory, for their owner: never on disk or in the database, gone after
+`CHAT_ATTACHMENT_TTL_MINUTES` without use, when the conversation closes, or on a restart (so the API must
+run as one process, as the conversations already require). Long files are cut into pieces and the ones most
+relevant to each question are sent (about 12k tokens). Their text is untrusted data: pieces with
+instructions aimed at the model are removed at upload (`removed_sections`), and file names and content are
+never logged.
+
+## Capabilities (tools, MCP servers, CLIs)
+
+Everything an agent can call is registered in `capabilities` (migration 0006) and managed from
+`/admin/capabilities` (admin area `capabilities`, held by the `admin` role). A call runs only if the
+capability is enabled, the user has `use` on it in the permission matrix (resource type `capability`), the
+operation is on its whitelist and enabled, it is marked read-only, and its arguments match the schema.
+Everything new starts disabled. Native tools are Python modules in `app/capabilities/tools/` (or packages
+with a `coop_agent.tools` entry point) and are copied into the registry at start-up. Secrets are encrypted
+with `CAPABILITY_SECRET_KEY` and never returned by the API.
+
+```bash
+$ PYTHONPATH=app uv run python -m capabilities.cli generate-key   # value for CAPABILITY_SECRET_KEY
+$ PYTHONPATH=app uv run python -m capabilities.cli list
+$ PYTHONPATH=app uv run python -m capabilities.cli rotate-secrets # after putting a new key first
+```
+
+## LLM models and OpenRouter
+
+The documents and calls agents always use OpenAI (`CHAT_MODEL`, `LIGHT_MODEL`). Admin-built tools call
+models from an allowlist managed at `/admin/models` (migration 0007), through `providers/gateway.py`,
+which checks: the model is enabled, the user has `use` on it (resource type `model`, id
+`openrouter:<vendor>/<model>`), the data it would read is at or below its `max_data_class`, and the
+user's monthly budget (`llm_budget_usd_month` in the permission's constraints). OpenRouter needs
+`OPENROUTER_ENABLED=true`, the provider enabled and its key set from the panel. Discovered models start
+disabled, capped at `internal` data, with `data_collection: "deny"`; raising either is super_admin-only.
+Every LLM call, including the core agents', is recorded in `llm_usage` (tokens and cost, never content).
+
+### MCP servers
+
+Register an MCP server at `/admin/capabilities` (kind `mcp`, Streamable HTTP URL; stdio only for
+executables in `CAPABILITY_BIN_DIR`). Its credentials go in a connection: a token (`auth_type` `token`),
+or OAuth (`auth_type` `oauth`, then `POST /admin/capabilities/connections/{id}/oauth/start` and consent in
+the popup; tokens are stored encrypted and refreshed on their own). `POST /admin/capabilities/{id}/discover`
+copies the server's tools into the whitelist: they start disabled and not read-only, and a whitelisted tool
+whose description or schema changes upstream is disabled again. In a chat, users can switch off the MCP
+servers they were given for that conversation (`GET /me/mcps`; WebSocket frames `{"type": "mcps"}` and
+`{"type": "mcp_toggle", "key": ..., "enabled": false}`; `disabled_mcps` in `POST /chat`).
+
+### Meta Ads (read-only)
+
+Meta comes as the native tool `meta_ads`: account and campaign listings, account summaries, campaign,
+ad set and ad statistics with breakdowns, and period comparisons from the Marketing API Insights endpoint
+(GET requests only). Periods are resolved in America/Santo_Domingo (`REPORTS_TZ`).
+
+1. In each Business Manager, the app owner creates a **system user with the Employee role**, assigns it
+   the ad accounts, and generates a token for the company's Meta app with `ads_read` and
+   `business_management` only (no `ads_management`). Admin-role system users don't work with Meta's MCP,
+   and with a read-only token Meta itself refuses writes.
+2. At `/admin/capabilities`, add one connection per Business Manager to `meta_ads` (`auth_type` `token`,
+   secret `{"token": "..."}`, plus `"app_secret"` if the app requires app secret proof). Check it from the
+   panel: it reports how many ad accounts the token reads.
+3. Enable the tool and the operations you want, and grant `use` on `meta_ads` in the matrix. Every ad
+   account the tokens read is available; config `ad_accounts` narrows that list if needed. The data class
+   is `internal` (ad performance, no member data).
+
+Meta's hosted Ads MCP (`https://mcp.facebook.com/ads`) can be added too, as an MCP capability with config
+`{"url": "https://mcp.facebook.com/ads", "guard": "meta_ads"}` and a token connection (the same kind of
+token, plus the `ads_mcp_management` permission). Discovery then marks Meta's read tools read-only, and the
+guard refuses every other tool, even one enabled by mistake (`integrations/meta/mcp_guard.py`).
+
+### GoHighLevel (read-only)
+
+GoHighLevel comes as the native tool `gohighlevel` (HighLevel API, `Version: v3`; GET only, plus the three
+searches HighLevel runs as POST): sub-accounts and users, customers (contacts) with filters, the customer
+wallet per user (`customers_by_user`), pipeline summaries, conversation statistics (with optional response
+times), email and social campaign statistics, and `read`, a generic read over an allowlist of GET endpoints
+(contacts' tasks/notes/appointments, calendars and events, custom fields, tags, form and survey submissions,
+invoices, transactions, orders, products, email campaigns, social accounts...). Data class `sensitive`
+(contacts are personal data).
+
+1. In each sub-account whose data is wanted: Settings → Private Integrations → new token with only
+   `*.readonly` scopes (contacts, conversations, conversations/message, opportunities, users, locations,
+   emails/campaigns, emails/stats, socialplanner/account, socialplanner/statistics, plus those of the `read`
+   operations you want). HighLevel documents contacts, conversations and opportunities for sub-account
+   tokens only, so an agency token alone isn't enough.
+2. At `/admin/capabilities`, add one connection per sub-account to `gohighlevel` (`auth_type` `token`,
+   secret `{"token": "...", "location_id": "..."}`). Optionally add the agency's token too (secret
+   `{"token": "...", "company_id": "..."}`, scopes `locations.readonly`, `users.readonly`): `list_locations`
+   then shows every sub-account and which ones still have no token. Check each connection from the panel.
+3. Enable the tool and the operations you want, and grant `use` on `gohighlevel` in the matrix. Config
+   `locations` narrows the sub-accounts; `api_version` changes the `Version` header.
+
+HighLevel's hosted MCP server can be added too, as an MCP capability with config
+`{"url": "https://services.leadconnectorhq.com/mcp/openai/v2/", "guard": "gohighlevel"}` and an OAuth
+connection (it signs in with OAuth only). Its `execute_operation` can run writes, so the guard
+(`integrations/ghl/mcp_guard.py`) lets it run only operations whose id is a read (get, list, search...) with
+no write verb, and refuses every other tool.
+
+### CLI tools
+
+A CLI capability (kind `cli`) is an executable in `CAPABILITY_BIN_DIR` (config `executable`: a name,
+never a path). Each operation is added by hand with an argument schema and a command template, e.g.
+`["insights", "--account", "{account}", ["--since={since}"]]`: the first part is fixed, `{x}` stands for
+an argument, and a list is an optional group left out when its argument isn't given. Every argument the
+template uses must be bounded by its schema (`enum`, `pattern` with `maxLength`, `format: date`,
+numbers, booleans): no free text reaches a command line. Programs run without a shell, in a fresh
+temporary directory, with a minimal environment (config `env`, plus secrets mapped from the connection
+with `env_from_connection`), time, memory and output limits, and never as root
+(`CAPABILITY_RUN_AS_USER`).
+
+### Code tools
+
+Tool admins (role `tool_admin`) upload a zip at `POST /admin/code-tools/upload` (body: the zip): `tool.yaml`
+(key, name, description, data_class, input/output schema, timeout, memory, optional `llm` model, tests)
+and `handler.py` with `def run(args, ctx)`. The package is validated and its tests run in the separate
+`tool_runner/` service (no app secrets, no internet, no database routes; `ctx.llm` is answered from each
+test's `llm_responses`). A version becomes active only when another tool admin approves it; every upload
+is a new version, and `POST /admin/code-tools/{id}/rollback` returns to an earlier approved one. At run time
+`ctx.llm` goes back through the app's model gateway with a short-lived per-run token. The runner's
+libraries are `tool_runner/requirements.txt` (empty: standard library only, until the list is agreed).
+
+### Prompt tools
+
+Admins with the `prompt_tools` admin area (roles `admin`, `tool_admin`; migration 0008) build tools
+without code at `/admin/prompt-tools`: a Jinja2 template (sandboxed; every value it prints is wrapped
+as `<dato>…</dato>` untrusted data), an input schema, an optional output schema, an allowlisted model and
+a data class (what the tool may receive and returns, at most its model's `max_data_class`). A tool starts
+disabled and can be enabled only after a successful test run (`POST /admin/prompt-tools/{id}/test`) of
+its current version; changing its content needs it disabled and makes a new version. Users need `use`
+on the tool (resource type `capability`) and on its model.
+
+### Skills
+
+A skill (WP13) is a package of instructions and resources that teaches the agent a procedure, in
+Anthropic's format: a folder with `SKILL.md` (YAML frontmatter `name`, `description`, optional `title`,
+`required_capabilities`, `output_formats`, `model`, then the instructions in Markdown) plus templates,
+saved queries and references (text files, and xlsx/docx/pptx/pdf/images/fonts as binary templates). Skills
+never contain code: scripts, executables, macro-enabled Office files, links and hidden files are refused.
+
+Tool admins (role `tool_admin`, admin area `skills`; migration 0014) upload a zip at
+`POST /admin/skills/upload`. The first upload creates the skill disabled, with that version active; later
+uploads are new versions activated with `POST /admin/skills/versions/{id}/activate` (also how an earlier
+version is restored; `POST /admin/skills/{id}/rollback` takes a version number). Every required capability
+must exist, and the skill's data class is the most restricted of theirs (at least `internal`). Enable the
+skill in `/admin/capabilities` and grant it like any capability (resource type `capability`, action `use`).
+Skills in `app/capabilities/skills/builtin/<folder>/` are synced at start-up (none ship yet).
+
+A user sees a skill (`GET /me/skills`, and the agent's prompt) only when it is enabled and granted and
+every required capability is one they can already call: a skill never grants access. Agents (WP12) get
+`load_skill` and `read_skill_file` from `capabilities/skills/runtime.py`; loading is checked again and
+audited.
+
+## Report agent
+
+`/ws/chat/reports` (same protocol as `/ws/chat`) answers report requests with the tools the user may
+already call. It needs `use` on the agent `reports` (only `super_admin` has it by default: grant it in the
+permission matrix) and on its model, `REPORTS_AGENT_MODEL` (default `openai:<CHAT_MODEL>`), which must be
+in the model allowlist with tools and JSON schema support. A skill's own `model` replaces it when the user
+may use that model.
+
+Each request: guard → plan (period, metrics, format, a skill that fits, or one clarifying question) →
+tool-calling loop over only the user's tools (gateway checks, models never see tools above their data
+class) → verify (every figure must appear in the tool output it cites; every query must cover the period
+asked for; one correction round, then anything unverified is flagged in the answer) → render → answer with
+sources (tool, operation and period of each output). Tool outputs stay in the API's memory for an hour
+under a `result_id`; the model sees a preview. While it works the socket sends
+`{"type": "progress", "stage", "content"}` frames; the answer adds `sources`, `unverified`, `file`,
+`format` and `skill`. No attachments in this chat.
+
+Limits per role, in the constraints of the `use` permission on the agent: `reports_per_hour` (default 30,
+counted per API process) and `max_tool_calls` (default 12, at most 40). Rows are limited per tool
+(`max_rows` on the capability permission). Files (xlsx, pdf...) come with WP11: until a renderer is
+registered in `agents/reports/render.py`, reports are answered in the chat.
+
+## Running Agent in the console:
+
+```bash
+$ PYTHONPATH=app uv run python -m agents.documents.graph  # documents
+$ PYTHONPATH=app uv run python -m agents.audio.graph      # calls
+```
+
+The console uses the old department rule for document categories (CLI_DEPARTMENT, CLI_POSITION), not RBAC.
 
 ## Running tests:
 
 ```bash
-$ uv run pytest
+$ APP_ENV=test uv run pytest tests -q
 ```
+
+pytest is in the `dev` dependency group, which `uv sync` and `uv run` install by default. Add
+`--continue-on-collection-errors` to keep going past a test file that can't be imported (e.g. docling
+missing on this machine).
 

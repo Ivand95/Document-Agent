@@ -1,0 +1,3 @@
+# Libraries code tools may import: a vetted list, installed into the runner image only.
+# Empty until the list is agreed (implementation plan, question 14): tools get the standard library.
+# Adding one means a runner image update, never an install at upload time.

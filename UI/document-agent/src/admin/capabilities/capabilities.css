@@ -1,0 +1,60 @@
+.admin-cap-fields {
+  display: grid;
+  gap: 4px;
+  max-width: 560px;
+}
+
+.admin-cap-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.admin-cap-name small,
+.admin-cap-name code {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.admin-cap-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.admin-cap-head code {
+  font-size: 0.8125rem;
+  color: var(--chat-text-muted);
+}
+
+.admin-cap-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.admin-cap-report {
+  margin: 10px 0 0;
+  font-size: 0.8125rem;
+}
+
+.admin-cap-report ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.admin-secret-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 560px) {
+  .admin-secret-row {
+    grid-template-columns: 1fr;
+  }
+}

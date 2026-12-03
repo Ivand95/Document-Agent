@@ -16,21 +16,13 @@ export const Login = (props: { userInfo: UserInfo, setUserInfo: (userInfo: UserI
     const [showPassword, setShowPassword] = useState(false)
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
+    const [notice, setNotice] = useState('')
 
     const handleLogin = async (e: React.FormEvent) => {
         e.preventDefault()
-        setLoading(true)
-        if (email === 'juan.niemen@gmail.com' && password === '123456') {
-            await new Promise((resolve) => setTimeout(() => {
-                setLoading(false)
-                props.setUserInfo({ access_token: '1234567890', name: 'Juan Niemen', email: 'juan.niemen@gmail.com', department: 'General' })
-                navigate('/chat', { replace: true })
-                resolve(true)
-            }, 2000))
-        } else {
-            setLoading(false)
-            setError('Correo electrónico o contraseña incorrectos')
-        }
+        // There is no email/password login on the server yet: only Microsoft sign-in works
+        setNotice('')
+        setError('Correo electrónico o contraseña incorrectos')
     }
 
     const handleLoginWithMicrosoft = async () => {
@@ -64,7 +56,14 @@ export const Login = (props: { userInfo: UserInfo, setUserInfo: (userInfo: UserI
                 setLoading(false)
 
                 if (event.data.error) {
-                    setError(event.data.error)
+                    // A pending account is not a failure: the user just waits for an admin
+                    if (event.data.status === 'pending') {
+                        setError('')
+                        setNotice(event.data.error)
+                    } else {
+                        setNotice('')
+                        setError(event.data.error)
+                    }
                     return
                 }
 
@@ -197,6 +196,7 @@ export const Login = (props: { userInfo: UserInfo, setUserInfo: (userInfo: UserI
                         Iniciar sesión con Microsoft
                     </Button>
                     {error && <p className="login-error">{error}</p>}
+                    {notice && <p className="login-notice" role="status">{notice}</p>}
                 </form>
 
                 <p className="login-hint">

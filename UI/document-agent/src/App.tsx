@@ -1,5 +1,5 @@
 import './App.css'
-import { BrowserRouter, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
 import { ProtectedRoute } from './routes/ProtectedRoute'
 import { PublicRoute } from './routes/PublicRoute'
 import { lazy, Suspense, useEffect, useState } from 'react'
@@ -7,12 +7,43 @@ import { encrypt, decrypt } from './utils/crypto'
 import { isAxiosError } from 'axios'
 import { refreshSession } from './utils/axios'
 import { tokenExpiry } from './utils/token'
+import { AdminIndex } from './admin/AdminIndex'
+import { RequireArea } from './admin/components/RequireArea'
 
 // Each screen is its own chunk: login doesn't download the chat (markdown renderer, icons) and vice versa
 const Login = lazy(() => import('./login/login').then((m) => ({ default: m.Login })))
 const Chat = lazy(() => import('./chat/chat').then((m) => ({ default: m.Chat })))
 
-const Admin = lazy(() => import('./admin/admin').then((m) => ({ default: m.Admin })))
+const AdminLayout = lazy(() => import('./admin/AdminLayout').then((m) => ({ default: m.AdminLayout })))
+const IngestionPage = lazy(() => import('./admin/ingestion/IngestionPage').then((m) => ({ default: m.IngestionPage })))
+const UsersList = lazy(() => import('./admin/users/UsersList').then((m) => ({ default: m.UsersList })))
+const UserDetail = lazy(() => import('./admin/users/UserDetail').then((m) => ({ default: m.UserDetail })))
+const AuditPage = lazy(() => import('./admin/audit/AuditPage').then((m) => ({ default: m.AuditPage })))
+const RbacLayout = lazy(() => import('./admin/rbac/RbacLayout').then((m) => ({ default: m.RbacLayout })))
+const RolesList = lazy(() => import('./admin/rbac/RolesList').then((m) => ({ default: m.RolesList })))
+const RoleDetail = lazy(() => import('./admin/rbac/RoleDetail').then((m) => ({ default: m.RoleDetail })))
+const MappingsPage = lazy(() => import('./admin/rbac/MappingsPage').then((m) => ({ default: m.MappingsPage })))
+const CapabilitiesList = lazy(() =>
+  import('./admin/capabilities/CapabilitiesList').then((m) => ({ default: m.CapabilitiesList })),
+)
+const CapabilityDetail = lazy(() =>
+  import('./admin/capabilities/CapabilityDetail').then((m) => ({ default: m.CapabilityDetail })),
+)
+const ModelsLayout = lazy(() => import('./admin/models/ModelsLayout').then((m) => ({ default: m.ModelsLayout })))
+const ModelsList = lazy(() => import('./admin/models/ModelsList').then((m) => ({ default: m.ModelsList })))
+const ProvidersPage = lazy(() => import('./admin/models/ProvidersPage').then((m) => ({ default: m.ProvidersPage })))
+const UsagePage = lazy(() => import('./admin/models/UsagePage').then((m) => ({ default: m.UsagePage })))
+const ModelDetail = lazy(() => import('./admin/models/ModelDetail').then((m) => ({ default: m.ModelDetail })))
+const PromptToolsList = lazy(() =>
+  import('./admin/prompt-tools/PromptToolsList').then((m) => ({ default: m.PromptToolsList })),
+)
+const PromptToolNew = lazy(() => import('./admin/prompt-tools/PromptToolNew').then((m) => ({ default: m.PromptToolNew })))
+const PromptToolDetail = lazy(() =>
+  import('./admin/prompt-tools/PromptToolDetail').then((m) => ({ default: m.PromptToolDetail })),
+)
+const CodeToolsList = lazy(() => import('./admin/code-tools/CodeToolsList').then((m) => ({ default: m.CodeToolsList })))
+const CodeToolDetail = lazy(() => import('./admin/code-tools/CodeToolDetail').then((m) => ({ default: m.CodeToolDetail })))
+const VersionReview = lazy(() => import('./admin/code-tools/VersionReview').then((m) => ({ default: m.VersionReview })))
 
 const STORAGE_KEY = 'document-agent-user'
 const EMPTY_USER: UserInfo = { access_token: '', name: '', email: '', department: '' }
@@ -92,10 +123,135 @@ function App() {
             path="/admin"
             element={
               <ProtectedRoute isLoggedIn={!!userInfo.access_token}>
-                <Admin userInfo={userInfo} />
+                <AdminLayout userInfo={userInfo} />
               </ProtectedRoute>
             }
-          />
+          >
+            <Route index element={<AdminIndex />} />
+            <Route
+              path="ingestion"
+              element={
+                <RequireArea area="ingestion">
+                  <IngestionPage />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="users"
+              element={
+                <RequireArea area="users">
+                  <UsersList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="users/:id"
+              element={
+                <RequireArea area="users">
+                  <UserDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="audit"
+              element={
+                <RequireArea area="audit">
+                  <AuditPage />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="rbac"
+              element={
+                <RequireArea area="rbac">
+                  <RbacLayout />
+                </RequireArea>
+              }
+            >
+              <Route index element={<Navigate to="roles" replace />} />
+              <Route path="roles" element={<RolesList />} />
+              <Route path="roles/:id" element={<RoleDetail />} />
+              <Route path="mappings" element={<MappingsPage />} />
+            </Route>
+            <Route
+              path="capabilities"
+              element={
+                <RequireArea area="capabilities">
+                  <CapabilitiesList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="capabilities/:id"
+              element={
+                <RequireArea area="capabilities">
+                  <CapabilityDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="models"
+              element={
+                <RequireArea area="models">
+                  <ModelsLayout />
+                </RequireArea>
+              }
+            >
+              <Route index element={<ModelsList />} />
+              <Route path="providers" element={<ProvidersPage />} />
+              <Route path="usage" element={<UsagePage />} />
+              <Route path=":id" element={<ModelDetail />} />
+            </Route>
+            <Route
+              path="prompt-tools"
+              element={
+                <RequireArea area="prompt_tools">
+                  <PromptToolsList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="prompt-tools/new"
+              element={
+                <RequireArea area="prompt_tools">
+                  <PromptToolNew />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="prompt-tools/:id"
+              element={
+                <RequireArea area="prompt_tools">
+                  <PromptToolDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="code-tools"
+              element={
+                <RequireArea area="code_tools">
+                  <CodeToolsList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="code-tools/:id"
+              element={
+                <RequireArea area="code_tools">
+                  <CodeToolDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="code-tools/:id/versions/:versionId"
+              element={
+                <RequireArea area="code_tools">
+                  <VersionReview />
+                </RequireArea>
+              }
+            />
+            <Route path="*" element={<AdminIndex />} />
+          </Route>
         </Routes>
       </Suspense>
     </BrowserRouter>

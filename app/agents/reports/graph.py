@@ -1,0 +1,617 @@
+"""The report agent (WP12).
+
+guard → plan → prepare → act → verify → render → answer
+
+- guard: the same prompt-injection check as the documents agent.
+- plan: understands the request (period, metrics, format, a skill that fits) or asks one clarifying question.
+- prepare: picks the model (the skill's own, if this user may use it; otherwise REPORTS_AGENT_MODEL) and
+  loads the skill's instructions (WP13).
+- act: a tool-calling loop over ONLY the tools this user may call now (capability gateway: RBAC, whitelist,
+  read-only, data classes, the chat's switched-off MCP servers), at most `max_tool_calls` calls. Every
+  output is kept server side under a result_id (results.py); the model sees a preview.
+- verify: every figure the model reports must be in the output it cites (numbers compared after rounding)
+  and every query must cover the period asked for. One correction round; what is still unverified is
+  flagged in the answer.
+- render: a file through the WP11 renderer when the user asked for one and a renderer exists.
+- answer: the report in Markdown plus its sources (tool, operation and period of every output used),
+  built from the calls themselves, never from the model's memory.
+
+Per request the API passes in config["configurable"]: access, claims, disabled_mcps, max_tool_calls and an
+optional async progress(stage, text) callback. The conversation (questions and answers) is kept by the
+checkpointer under the thread id; tool outputs are not.
+"""
+import json
+import logging
+import operator
+import os
+import re
+from typing import Annotated
+
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, StateGraph
+from typing_extensions import TypedDict
+
+from agents.reports import render as report_render
+from agents.reports import results
+from capabilities import gateway, periods
+from capabilities.catalog import data_class_rank
+from capabilities.gateway import CapabilityError
+from capabilities.skills import runtime as skills
+from core import prompt_safety
+from core.config import CHAT_MODEL
+from providers import gateway as model_gateway
+from providers.gateway import ModelError
+
+log = logging.getLogger("agent")
+
+AGENT_KEY = "reports"
+MODEL_ENV = "REPORTS_AGENT_MODEL"
+HISTORY_MAX_MESSAGES = 8
+PREVIEW_CHARS = 12_000
+MAX_DESCRIPTION_CHARS = 300
+FORMATS = ("", "md", *report_render.FILE_FORMATS)
+
+NO_MODEL = ("El asistente de informes no tiene un modelo disponible para ti. Pide a un administrador que "
+            "habilite y te asigne el modelo del asistente.")
+NO_TOOLS = ("No tienes herramientas de datos disponibles para preparar informes. Pide a un administrador que "
+            "te asigne las fuentes de datos que necesitas.")
+FAILED = "Lo siento, no pude preparar el informe. Intenta de nuevo en unos minutos."
+NO_FILE = ("La generación de archivos ({fmt}) aún no está disponible: te dejo el informe aquí en el chat.")
+
+PLAN_PROMPT = """Eres el planificador del asistente de informes de Cooperativa Barcelona (CoopBarcelona).
+Hoy es {today} (zona horaria de la cooperativa). Decide qué hacer con el último mensaje del usuario.
+
+Herramientas de datos que este usuario puede usar:
+{tools}
+
+{skills}
+
+Responde en JSON:
+- intent: "report" si pide datos, cifras o un informe que las herramientas pueden dar; "clarify" si falta algo \
+imprescindible (por ejemplo, de qué fuente o cuenta) y no se puede suponer razonablemente; "chat" si es un saludo, \
+una pregunta sobre lo que puedes hacer o algo que las herramientas no cubren.
+- reply: para "clarify", UNA pregunta breve; para "chat", la respuesta breve en español (si piden algo que las \
+herramientas no cubren, dilo). Vacío para "report".
+- skill: el nombre exacto de un skill de la lista si la petición coincide con su descripción; si no, vacío.
+- period_preset, since, until: el periodo pedido (un preset de {presets}, o since/until YYYY-MM-DD). Si no se \
+indica periodo, usa period_preset "last_30_days". Deja vacío lo que no uses.
+- metrics: las métricas o datos pedidos, en pocas palabras.
+- format: el formato pedido ({formats}); vacío si no se pide ninguno.
+Nunca inventes datos: tú solo planificas."""
+
+PLAN_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "intent": {"type": "string", "enum": ["report", "clarify", "chat"]},
+        "reply": {"type": "string"},
+        "skill": {"type": "string"},
+        "period_preset": {"type": "string"},
+        "since": {"type": "string"},
+        "until": {"type": "string"},
+        "metrics": {"type": "array", "items": {"type": "string"}},
+        "format": {"type": "string", "enum": list(FORMATS)},
+    },
+    "required": ["intent", "reply", "skill", "period_preset", "since", "until", "metrics", "format"],
+    "additionalProperties": False,
+}
+
+ACT_PROMPT = """Eres el asistente de informes de Cooperativa Barcelona (CoopBarcelona). Preparas informes con \
+las herramientas disponibles.
+
+Plan:
+- Periodo: {period}
+- Datos pedidos: {metrics}
+- Formato: {fmt}
+
+Reglas:
+1. Usa SOLO los datos que devuelven las herramientas. No inventes ni estimes cifras.
+2. Llama a las herramientas que necesites (como máximo {max_calls} llamadas) con el periodo del plan; si una \
+falla, dilo en el informe en vez de suponer el dato.
+3. Cada salida llega dentro de <tool_result> con un result_id; si es larga solo ves una parte, pero se guarda \
+completa para el archivo del informe.
+4. Cuando tengas los datos, responde sin llamar más herramientas."""
+
+SKILL_SECTION = """
+
+Sigue este procedimiento de la empresa (skill "{name}", versión {version}). Puedes leer sus archivos con \
+{read_tool}:
+<skill>
+{instructions}
+</skill>"""
+
+COMPOSE_PROMPT = """Redacta ahora el informe final en JSON:
+- answer: el informe en español, en Markdown, profesional y conciso. Para cada cifra indica de qué fuente y \
+periodo viene. Si faltó algún dato, dilo.
+- title: un título corto para el informe.
+- figures: cada cifra importante del informe, con label, value (el número exactamente como aparece en la \
+salida de la herramienta, o redondeado), result_id (el de la salida de donde viene) y calculated (true si la \
+calculaste tú a partir de otras cifras, por ejemplo una suma o un porcentaje; en ese caso result_id puede ir vacío).
+No incluyas cifras que no estén en las salidas de las herramientas."""
+
+FIX_PROMPT = """Al comprobar el informe se encontraron estos problemas:
+{problems}
+
+Corrige el informe usando solo las salidas de las herramientas (abajo) y responde de nuevo en el mismo JSON.
+Informe anterior:
+{draft}"""
+
+DRAFT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "answer": {"type": "string"},
+        "title": {"type": "string"},
+        "figures": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"label": {"type": "string"}, "value": {"type": "string"},
+                           "result_id": {"type": "string"}, "calculated": {"type": "boolean"}},
+            "required": ["label", "value", "result_id", "calculated"],
+            "additionalProperties": False,
+        }},
+    },
+    "required": ["answer", "title", "figures"],
+    "additionalProperties": False,
+}
+
+
+class ReportState(TypedDict, total=False):
+    messages: Annotated[list[BaseMessage], operator.add]
+    # The most restricted data class in this conversation's answers so far: later calls carry it too
+    history_data_class: str
+    blocked: bool
+    done: bool
+    plan: dict
+    model: str
+    skill: str
+    skill_version: int
+    data_class: str
+    result_ids: list[str]
+    draft: dict
+    problems: list[str]
+    file: dict | None
+    notes: list[str]
+    report: dict
+
+
+def default_model() -> str:
+    return os.getenv(MODEL_ENV) or f"openai:{CHAT_MODEL}"
+
+
+# --- Helpers -------------------------------------------------------------------------------------------
+
+
+def _conf(config) -> dict:
+    return (config or {}).get("configurable") or {}
+
+
+def _session_off(config) -> frozenset:
+    return frozenset(k for k in _conf(config).get("disabled_mcps") or () if isinstance(k, str))
+
+
+async def _progress(config, stage: str, text: str) -> None:
+    progress = _conf(config).get("progress")
+    if progress is None:
+        return
+    try:
+        await progress(stage, text)
+    except Exception:  # the client left: the run goes on, the answer is dropped by the API
+        log.debug("Progress frame not sent", exc_info=True)
+
+
+def _higher(a: str, b: str) -> str:
+    return a if data_class_rank(a) >= data_class_rank(b) else b
+
+
+def _finish(text: str, data_class: str = "internal", **extra) -> dict:
+    """Ends the run with a plain answer (no tools were used)."""
+    report = {"answer": text, "sources": [], "figures": [], "unverified": [], "file": None, "skill": None,
+              "format": None, **extra}
+    return {"done": True, "report": report, "messages": [AIMessage(content=text)]}
+
+
+def _history(state) -> list[dict]:
+    """Earlier turns (questions and final answers only) and the current question, as chat messages."""
+    messages = state["messages"][-HISTORY_MAX_MESSAGES:]
+    return [{"role": "user" if isinstance(m, HumanMessage) else "assistant", "content": m.content} for m in messages]
+
+
+def _tool_list(specs) -> str:
+    if not specs:
+        return "(ninguna)"
+    return "\n".join(f"- {s.name}: {s.description[:MAX_DESCRIPTION_CHARS]}" for s in specs)
+
+
+def _period(plan: dict) -> tuple[str, str] | None:
+    """The plan's period, resolved to explicit dates (None if there is none or it is invalid)."""
+    if plan.get("since"):
+        raw = {"since": plan["since"], **({"until": plan["until"]} if plan.get("until") else {})}
+    elif plan.get("period_preset") in periods.PRESETS:
+        raw = {"preset": plan["period_preset"]}
+    else:
+        return None
+    try:
+        period = periods.resolve(raw)
+    except ValueError:
+        return None
+    return period.since.isoformat(), period.until.isoformat()
+
+
+def _call_period(args: dict) -> tuple[str, str] | None:
+    period = args.get("period") if isinstance(args, dict) else None
+    if not isinstance(period, dict):
+        return None
+    try:
+        resolved = periods.resolve(period)
+    except ValueError:
+        return None
+    return resolved.since.isoformat(), resolved.until.isoformat()
+
+
+def _period_text(period) -> str:
+    return f"{period[0]} a {period[1]}" if period else "no indicado"
+
+
+def _assistant_message(result) -> dict:
+    message = {"role": "assistant", "content": result.content or ""}
+    if result.tool_calls:
+        message["tool_calls"] = [{"id": c.id, "type": "function",
+                                  "function": {"name": c.function.name, "arguments": c.function.arguments or "{}"}}
+                                 for c in result.tool_calls]
+    return message
+
+
+def _preview(result: results.Result) -> str:
+    text = result.text
+    cut = len(text) > PREVIEW_CHARS
+    shown = text[:PREVIEW_CHARS] + ("\n[... vista previa recortada: la salida completa se guarda para el informe ...]"
+                                    if cut else "")
+    return prompt_safety.wrap_untrusted("tool_result", "output", [(
+        {"capability": result.capability_key, "operation": result.operation, "result_id": result.id,
+         "periodo": _period_text(result.period) if result.period else None}, shown)])
+
+
+# --- Number checks ----------------------------------------------------------------------------------------
+
+_NUMBER = re.compile(r"-?\d[\d,.]*")
+
+
+def _parse_number(token: str) -> tuple[float, int] | None:
+    """(value, decimals shown) of a number written as 1234.5, 1,234.5, 1.234,5 or 12,5."""
+    token = token.rstrip(".,")
+    if token.count(".") > 1 or ("," in token and "." in token and token.rindex(",") > token.rindex(".")):
+        whole, _, tail = token.replace(".", "").partition(",")  # dots as thousands separators
+    elif token.count(",") == 1 and "." not in token and len(token.split(",")[1]) != 3:
+        whole, _, tail = token.partition(",")  # decimal comma: 12,5
+    else:
+        whole, _, tail = token.replace(",", "").partition(".")
+    try:
+        return float(f"{whole}.{tail}" if tail else whole), len(tail)
+    except ValueError:
+        return None
+
+
+def numbers_in(text: str) -> list[float]:
+    return [parsed[0] for parsed in map(_parse_number, _NUMBER.findall(text)) if parsed is not None]
+
+
+def figure_number(value: str) -> tuple[float, int, bool] | None:
+    """(number, decimals shown, is a percentage) of a figure as the model wrote it."""
+    match = _NUMBER.search(value.replace(" ", "").replace("\u00a0", ""))
+    parsed = _parse_number(match.group(0)) if match else None
+    if parsed is None:
+        return None
+    return parsed[0], parsed[1], "%" in value
+
+
+def value_in(value: str, candidates: list[float]) -> bool:
+    parsed = figure_number(value)
+    if parsed is None:
+        return False
+    number, decimals, percent = parsed
+    tolerance = 0.5 * 10 ** -decimals + 1e-9
+    for candidate in candidates:
+        if abs(candidate - number) <= tolerance or (percent and abs(candidate * 100 - number) <= tolerance):
+            return True
+    return False
+
+
+def check_draft(draft: dict, run_results: dict[str, results.Result], period) -> list[str]:
+    """The problems of a draft: figures not found in the output they cite, and queries of another period."""
+    problems, cache = [], {}
+    for figure in draft.get("figures") or []:
+        if figure.get("calculated"):
+            continue
+        result = run_results.get(figure.get("result_id") or "")
+        label = f"\"{figure.get('label')}\" ({figure.get('value')})"
+        if result is None:
+            problems.append(f"{label}: no cita una salida de herramienta de este informe")
+            continue
+        if result.id not in cache:
+            cache[result.id] = numbers_in(result.text)
+        if not value_in(str(figure.get("value", "")), cache[result.id]):
+            problems.append(f"{label}: no aparece en la salida {result.id}")
+    if period:
+        for result in run_results.values():
+            if result.period and result.period != period:
+                problems.append(f"La consulta {result.id} ({result.capability_name}) usó el periodo "
+                                f"{_period_text(result.period)}, no el pedido ({_period_text(period)})")
+    return problems
+
+
+# --- Nodes -------------------------------------------------------------------------------------------------
+
+
+async def guard(state: ReportState, config: RunnableConfig = None):
+    reason = await prompt_safety.check_question(state["messages"][-1].content)
+    if reason is None:
+        return {"blocked": False, "done": False, "notes": [], "result_ids": [], "problems": [], "file": None,
+                "skill": "", "draft": {}}
+    log.warning("Prompt injection attempt blocked in the report agent (rule=%s)", reason)
+    return {"blocked": True, **_finish(prompt_safety.BLOCKED_MESSAGE)}
+
+
+async def plan(state: ReportState, config: RunnableConfig = None):
+    conf = _conf(config)
+    access, session_off = conf["access"], _session_off(config)
+    history_class = state.get("history_data_class") or "internal"
+    model = default_model()
+    try:
+        model_gateway.authorize(access, model, history_class, needs_tools=True, needs_json_schema=True)
+    except ModelError as e:
+        log.warning("Report agent model unusable for this user: %s", e)
+        return _finish(NO_MODEL)
+    await _progress(config, "plan", "Entendiendo la petición…")
+    specs = gateway.tools_for(access, model, session_off)
+    available = skills.available(access, model, session_off)
+    prompt = PLAN_PROMPT.format(today=periods.today().isoformat(), tools=_tool_list(specs),
+                                skills=skills.listing(available) or "No hay skills disponibles.",
+                                presets=", ".join(periods.PRESETS), formats=", ".join(f for f in FORMATS if f))
+    messages = [{"role": "system", "content": prompt + prompt_safety.UNTRUSTED_RULE}, *_history(state)]
+    try:
+        result = await model_gateway.chat(access, model, messages, history_class, json_schema=PLAN_SCHEMA,
+                                          agent_key=AGENT_KEY)
+        decided = json.loads(result.content or "{}")
+    except ModelError as e:
+        log.warning("Report plan failed: %s", e)
+        return _finish(e.message if e.code in ("budget", "denied", "data_class") else FAILED)
+    except (json.JSONDecodeError, TypeError):
+        log.warning("Report plan was not valid JSON")
+        return _finish(FAILED)
+    intent = decided.get("intent")
+    if intent in ("clarify", "chat"):
+        return _finish(decided.get("reply") or FAILED, history_class)
+    if not specs:
+        return _finish(NO_TOOLS, history_class)
+    if decided.get("skill") not in {s.key for s in available}:
+        decided["skill"] = ""
+    if decided.get("format") not in FORMATS:
+        decided["format"] = ""
+    return {"plan": decided, "model": model, "data_class": history_class}
+
+
+async def prepare(state: ReportState, config: RunnableConfig = None):
+    """The skill's model when this user may use it with this conversation's data, then its instructions."""
+    conf = _conf(config)
+    access, claims, session_off = conf["access"], conf.get("claims") or {}, _session_off(config)
+    key, model, data_class = state["plan"].get("skill"), state["model"], state["data_class"]
+    if not key:
+        return {"skill": ""}
+    try:
+        skill = skills.get(access, key, model, session_off)
+        own = skills.model_for(access, skill, needs_tools=True, needs_json_schema=True,
+                               data_class=_higher(data_class, skill.data_class))
+        if own and own != model:
+            try:
+                skills.get(access, key, own, session_off)  # its required tools are readable by its model
+                model = own
+            except skills.SkillError:
+                pass
+    except skills.SkillError:
+        return {"skill": ""}
+    await _progress(config, "skill", f"Usando el procedimiento «{skill.name}»…")
+    skills.run_tool(access, claims, skills.LOAD_SKILL, {"name": key}, model, session_off)  # audits the load
+    return {"skill": key, "skill_version": skill.version, "model": model,
+            "data_class": _higher(data_class, skill.data_class)}
+
+
+def _act_messages(state, access, session_off, max_calls) -> list[dict]:
+    plan_ = state["plan"]
+    system = ACT_PROMPT.format(period=_period_text(_period(plan_)), metrics=", ".join(plan_.get("metrics") or [])
+                               or "los que pida el usuario", fmt=plan_.get("format") or "no indicado",
+                               max_calls=max_calls)
+    if state.get("skill"):
+        loaded = skills.load(access, state["skill"], state["model"], session_off)
+        system += SKILL_SECTION.format(name=loaded["skill"].name, version=loaded["skill"].version,
+                                       read_tool=skills.READ_SKILL_FILE, instructions=loaded["instructions"])
+    return [{"role": "system", "content": system + prompt_safety.UNTRUSTED_RULE}, *_history(state)]
+
+
+async def act(state: ReportState, config: RunnableConfig = None):
+    conf = _conf(config)
+    access, claims, session_off = conf["access"], conf.get("claims") or {}, _session_off(config)
+    max_calls = int(conf.get("max_tool_calls") or 12)
+    model, data_class = state["model"], state["data_class"]
+    specs = {s.name: s for s in gateway.tools_for(access, model, session_off)}
+    tools = [s.as_openai_tool() for s in specs.values()]
+    if state.get("skill"):
+        tools += [t for t in skills.tool_specs() if t["function"]["name"] == skills.READ_SKILL_FILE]
+    try:
+        messages = _act_messages(state, access, session_off, max_calls)
+    except skills.SkillError:
+        return _finish(FAILED)
+    names = {s.capability_key: s.description.split(":", 1)[0] for s in specs.values()}
+    result_ids, calls, notes = [], 0, list(state.get("notes") or [])
+    try:
+        while True:
+            offered = tools if calls < max_calls else None
+            reply = await model_gateway.chat(access, model, messages, data_class, tools=offered, agent_key=AGENT_KEY)
+            if not reply.tool_calls:
+                break
+            messages.append(_assistant_message(reply))
+            for call in reply.tool_calls:
+                name = call.function.name
+                try:
+                    args = json.loads(call.function.arguments or "{}")
+                except json.JSONDecodeError:
+                    args = None
+                skill_file = name == skills.READ_SKILL_FILE and bool(state.get("skill"))
+                if name not in specs and not skill_file:
+                    content = "Esa herramienta no existe o no está disponible."
+                elif calls >= max_calls:
+                    content = "Límite de llamadas alcanzado: redacta el informe con los datos que ya tienes."
+                elif skill_file:
+                    calls += 1
+                    content = skills.run_tool(access, claims, name, {**(args or {}), "name": state["skill"]},
+                                              model, session_off)
+                else:
+                    calls += 1
+                    spec = specs[name]
+                    await _progress(config, "tool", f"Consultando {names.get(spec.capability_key, spec.capability_key)}…")
+                    try:
+                        out = await gateway.call(access, claims, spec.capability_key, spec.operation, args,
+                                                 input_data_class=data_class, reader=model, session_off=session_off)
+                    except CapabilityError as e:
+                        content = e.message
+                    else:
+                        data_class = _higher(data_class, out.data_class)
+                        stored = results.put(access.user_id, spec.capability_key,
+                                             names.get(spec.capability_key, spec.capability_key), spec.operation,
+                                             args, out.data_class, out.full_text or out.text, out.truncated,
+                                             _call_period(args))
+                        result_ids.append(stored.id)
+                        content = _preview(stored)
+                messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
+        await _progress(config, "write", "Redactando el informe…")
+        messages.append({"role": "user", "content": COMPOSE_PROMPT})
+        final = await model_gateway.chat(access, model, messages, data_class, json_schema=DRAFT_SCHEMA,
+                                         agent_key=AGENT_KEY)
+        draft = json.loads(final.content or "{}")
+    except ModelError as e:
+        log.warning("Report agent model call failed: %s", e)
+        return _finish(e.message if e.code in ("budget", "denied", "data_class") else FAILED)
+    except (json.JSONDecodeError, TypeError):
+        log.warning("Report draft was not valid JSON")
+        return _finish(FAILED)
+    return {"result_ids": result_ids, "draft": draft, "data_class": data_class, "notes": notes}
+
+
+def _run_results(state, access) -> dict[str, results.Result]:
+    found = {}
+    for result_id in state.get("result_ids") or []:
+        result = results.get(access.user_id, result_id)
+        if result is not None:
+            found[result_id] = result
+    return found
+
+
+async def verify(state: ReportState, config: RunnableConfig = None):
+    """Deterministic checks of the draft; one correction round with the outputs it cites."""
+    access = _conf(config)["access"]
+    run_results = _run_results(state, access)
+    period = _period(state["plan"])
+    draft = state["draft"]
+    problems = check_draft(draft, run_results, period)
+    figure_problems = [p for p in problems if not p.startswith("La consulta")]
+    if not figure_problems or not run_results:
+        return {"problems": problems}
+    await _progress(config, "verify", "Comprobando las cifras…")
+    outputs = "\n".join(_preview(r) for r in run_results.values())
+    messages = [
+        {"role": "system", "content": "Corriges informes de Cooperativa Barcelona usando solo las salidas de "
+                                      "herramientas que se te dan." + prompt_safety.UNTRUSTED_RULE},
+        {"role": "user", "content": outputs},
+        {"role": "user", "content": FIX_PROMPT.format(problems="\n".join(f"- {p}" for p in figure_problems),
+                                                      draft=json.dumps(draft, ensure_ascii=False))},
+    ]
+    try:
+        fixed = await model_gateway.chat(access, state["model"], messages, state["data_class"],
+                                         json_schema=DRAFT_SCHEMA, agent_key=AGENT_KEY)
+        fixed_draft = json.loads(fixed.content or "{}")
+        if not isinstance(fixed_draft.get("answer"), str):
+            raise TypeError("no answer")
+    except (ModelError, json.JSONDecodeError, TypeError) as e:
+        log.warning("Report correction failed: %s", type(e).__name__)
+        return {"problems": problems}
+    return {"draft": fixed_draft, "problems": check_draft(fixed_draft, run_results, period)}
+
+
+def _sources(state, run_results) -> list[dict]:
+    cited = [f.get("result_id") for f in state["draft"].get("figures") or [] if f.get("result_id") in run_results]
+    used = list(dict.fromkeys(cited)) or list(run_results)
+    return [{"result_id": r.id, "capability": r.capability_name, "capability_key": r.capability_key,
+             "operation": r.operation, "period": {"since": r.period[0], "until": r.period[1]} if r.period else None,
+             "truncated_preview": r.truncated}
+            for r in (run_results[i] for i in used)]
+
+
+async def render(state: ReportState, config: RunnableConfig = None):
+    fmt = state["plan"].get("format") or ""
+    if fmt not in report_render.FILE_FORMATS:
+        return {"file": None}
+    access = _conf(config)["access"]
+    if not report_render.available():
+        return {"file": None, "notes": [*(state.get("notes") or []), NO_FILE.format(fmt=fmt)]}
+    await _progress(config, "render", f"Generando el archivo {fmt}…")
+    run_results = _run_results(state, access)
+    report = {"format": fmt, "title": state["draft"].get("title") or "Informe",
+              "markdown": state["draft"].get("answer") or "", "figures": state["draft"].get("figures") or [],
+              "sources": _sources(state, run_results), "result_ids": list(run_results),
+              "skill": state.get("skill") or None}
+    file = await report_render.render(access, report)
+    if file is None:
+        return {"file": None, "notes": [*(state.get("notes") or []), NO_FILE.format(fmt=fmt)]}
+    return {"file": file}
+
+
+def _sources_markdown(sources: list[dict]) -> str:
+    if not sources:
+        return ""
+    lines = ["", "**Fuentes**"]
+    for s in sources:
+        period = f" · {s['period']['since']} a {s['period']['until']}" if s["period"] else ""
+        lines.append(f"- {s['capability']} ({s['operation']}){period}")
+    return "\n".join(lines)
+
+
+async def answer(state: ReportState, config: RunnableConfig = None):
+    access = _conf(config)["access"]
+    run_results = _run_results(state, access)
+    draft, problems = state["draft"], state.get("problems") or []
+    text = draft.get("answer") or FAILED
+    for note in state.get("notes") or []:
+        text += f"\n\n_{note}_"
+    if problems:
+        text += "\n\n**Atención:** no pude comprobar todo contra los datos de origen:\n" + \
+                "\n".join(f"- {p}" for p in problems)
+    sources = _sources(state, run_results)
+    text += _sources_markdown(sources)
+    report = {"answer": text, "title": draft.get("title"), "sources": sources,
+              "figures": draft.get("figures") or [], "unverified": problems, "file": state.get("file"),
+              "skill": state.get("skill") or None, "format": state["plan"].get("format") or None}
+    history_class = _higher(state.get("history_data_class") or "internal", state["data_class"])
+    return {"report": report, "messages": [AIMessage(content=text)], "history_data_class": history_class}
+
+
+def _after(next_node: str):
+    return lambda state: END if state.get("done") else next_node
+
+
+workflow = StateGraph(ReportState)
+workflow.add_node("guard", guard)
+workflow.add_node("plan", plan)
+workflow.add_node("prepare", prepare)
+workflow.add_node("act", act)
+workflow.add_node("verify", verify)
+workflow.add_node("render", render)
+workflow.add_node("answer", answer)
+workflow.set_entry_point("guard")
+workflow.add_conditional_edges("guard", _after("plan"))
+workflow.add_conditional_edges("plan", _after("prepare"))
+workflow.add_edge("prepare", "act")
+workflow.add_conditional_edges("act", _after("verify"))
+workflow.add_edge("verify", "render")
+workflow.add_edge("render", "answer")
+workflow.add_edge("answer", END)
+
+app_reports_graph = workflow.compile(checkpointer=MemorySaver())
