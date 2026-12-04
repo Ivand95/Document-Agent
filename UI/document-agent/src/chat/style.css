@@ -954,6 +954,7 @@
   align-items: center;
   gap: 4px;
   border-radius: var(--chat-radius-sm);
+  overflow: auto;
 }
 
 .chat-sidebar-item:hover,

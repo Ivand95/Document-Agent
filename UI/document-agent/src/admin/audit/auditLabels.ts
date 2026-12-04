@@ -55,12 +55,27 @@ export const ACTION_LABELS: Record<string, string> = {
   "code_tool.approve": "Versión de herramienta de código aprobada",
   "code_tool.reject": "Versión de herramienta de código rechazada",
   "code_tool.rollback": "Herramienta de código restaurada a una versión anterior",
+  "skill.upload": "Versión de skill subida",
+  "skill.activate": "Versión de skill activada",
+  "skill.rollback": "Skill restaurado a una versión anterior",
+  "skill.load": "Skill cargado por el agente",
+  "report.download": "Descarga de informe",
 };
 
 /** Unknown actions show their key as is. */
 export const actionLabel = (action: string) => labelOf(ACTION_LABELS, action);
 
-export type CategoryId = "users" | "rbac" | "access" | "ingestion" | "capabilities" | "models" | "prompt_tools" | "code_tools";
+export type CategoryId =
+  | "users"
+  | "rbac"
+  | "access"
+  | "ingestion"
+  | "capabilities"
+  | "models"
+  | "prompt_tools"
+  | "code_tools"
+  | "skills"
+  | "reports";
 
 /** Spec §5.2: the action filter, sent as action_prefix. */
 export const CATEGORIES: { id: CategoryId; label: string; prefixes: string[] }[] = [
@@ -72,6 +87,8 @@ export const CATEGORIES: { id: CategoryId; label: string; prefixes: string[] }[]
   { id: "models", label: "Modelos", prefixes: ["model.", "provider."] },
   { id: "prompt_tools", label: "Herramientas de prompt", prefixes: ["prompt_tool."] },
   { id: "code_tools", label: "Herramientas de código", prefixes: ["code_tool."] },
+  { id: "skills", label: "Skills", prefixes: ["skill."] },
+  { id: "reports", label: "Informes", prefixes: ["report."] },
 ];
 
 export const isCategoryId = (value: string | null): value is CategoryId =>
@@ -101,6 +118,7 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   model: "Modelo",
   provider: "Proveedor",
   admin_area: "Área de administración",
+  report: "Informe",
 };
 
 export const resourceTypeLabel = (type: string | null) => (type ? labelOf(RESOURCE_TYPE_LABELS, type) : "—");
@@ -126,6 +144,25 @@ export const resourceLink = (
   const route = RESOURCE_ROUTES[type];
   return openAreas.includes(route.area) ? route.path(id) : null;
 };
+
+/** A report download links to the owner's «Informes» tab (details.owner), when the admin can open it:
+ * the users area (visible) and the reports area (no page of its own, so from the admin areas). */
+export const reportOwnerLink = (
+  entry: Pick<AuditEntry, "action" | "details">,
+  openAreas: readonly AdminArea[],
+  adminAreas: readonly string[],
+): string | null => {
+  const owner = entry.details?.owner;
+  if (entry.action !== "report.download" || typeof owner !== "string" || !owner) return null;
+  if (!openAreas.includes("users") || !adminAreas.includes("reports")) return null;
+  return `/admin/users/${encodeURIComponent(owner)}?tab=reports`;
+};
+
+/** skill.* entries (resource: the skill's capability key) open the skill's page when the admin has that area */
+export const skillLink = (entry: Pick<AuditEntry, "action" | "resource_id">, openAreas: readonly AdminArea[]): string | null =>
+  entry.action.startsWith("skill.") && entry.resource_id && openAreas.includes("skills")
+    ? `/admin/skills/${encodeURIComponent(entry.resource_id)}`
+    : null;
 
 export type DetailsView =
   | { kind: "empty" }

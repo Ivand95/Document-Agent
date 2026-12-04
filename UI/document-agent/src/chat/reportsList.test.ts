@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { SavedReport } from "../utils/api/reports";
-import { expiryText, formatTag, periodText, reportFileName, sourceLines, splitReports, toReportFile } from "./reportsList";
+import {
+  expiryText,
+  formatTag,
+  periodText,
+  reportFileName,
+  sourceLines,
+  splitReports,
+  timeLeftText,
+  toReportFile,
+} from "./reportsList";
 
 const report = (id: string, conversation_id: string | null, extra: Partial<SavedReport> = {}): SavedReport => ({
   id,
@@ -97,5 +106,20 @@ describe("reportFileName / toReportFile", () => {
       format: "xlsx",
       url: "/reports/a/download",
     });
+  });
+});
+
+describe("timeLeftText", () => {
+  const now = new Date(2026, 11, 4, 18, 0);
+  it("always says how long is left", () => {
+    expect(timeLeftText(new Date(2027, 0, 3, 9, 0).toISOString(), now)).toBe("en 30 días");
+    expect(timeLeftText(new Date(2026, 11, 6, 9, 0).toISOString(), now)).toBe("en 2 días");
+    expect(timeLeftText(new Date(2026, 11, 5, 1, 0).toISOString(), now)).toBe("mañana");
+    expect(timeLeftText(new Date(2026, 11, 4, 23, 0).toISOString(), now)).toBe("hoy");
+  });
+
+  it("says when it already expired, and is a dash for an invalid date", () => {
+    expect(timeLeftText(new Date(2026, 11, 3, 9, 0).toISOString(), now)).toBe("caducado");
+    expect(timeLeftText("nope", now)).toBe("—");
   });
 });

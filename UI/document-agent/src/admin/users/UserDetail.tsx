@@ -23,13 +23,20 @@ import { UserActivityTab } from "./UserActivityTab";
 import { UserDepartmentsTab } from "./UserDepartmentsTab";
 import { UserEffectiveTab } from "./UserEffectiveTab";
 import { UserPermissionsTab } from "./UserPermissionsTab";
+import { UserReportsTab } from "./UserReportsTab";
 import { UserRolesTab } from "./UserRolesTab";
 import { UserStatusTab } from "./UserStatusTab";
 import { usersStateQ } from "./usersSearch";
 import "./users.css";
 
 type DetailTab =
-  "status" | "roles" | "permissions" | "effective" | "departments" | "activity";
+  | "status"
+  | "roles"
+  | "permissions"
+  | "effective"
+  | "departments"
+  | "activity"
+  | "reports";
 
 export const UserDetail = () => {
   const { id = "" } = useParams();
@@ -37,6 +44,8 @@ export const UserDetail = () => {
   const open = visibleAreas(permissions.admin_areas).map((area) => area.id);
   const canAudit = open.includes("audit");
   const canRbac = open.includes("rbac");
+  // The `reports` area has no page of its own (not in AREAS): check the admin areas directly
+  const canReports = permissions.admin_areas.includes("reports");
   const loadDepartments = useCallback(
     (signal: AbortSignal) =>
       getAdminDepartments(token, id, signal).then(({ data }) => data),
@@ -56,6 +65,7 @@ export const UserDetail = () => {
     ...(canRbac ? (["permissions", "effective"] as const) : []),
     ...(isDepartmentAdmin ? (["departments"] as const) : []),
     ...(canAudit ? (["activity"] as const) : []),
+    ...(canReports ? (["reports"] as const) : []),
   ];
   const requestedTab = searchParams.get("tab") as DetailTab | null;
   const tab: DetailTab =
@@ -179,6 +189,7 @@ export const UserDetail = () => {
             <Tab value="departments" label="Departamentos administrados" />
           )}
           {canAudit && <Tab value="activity" label="Actividad" />}
+          {canReports && <Tab value="reports" label="Informes" />}
         </Tabs>
       </section>
       {tab === "status" && (
@@ -210,6 +221,13 @@ export const UserDetail = () => {
       )}
       {tab === "activity" && (
         <UserActivityTab key={current.id} user={current} />
+      )}
+      {tab === "reports" && (
+        <UserReportsTab
+          key={current.id}
+          userId={current.id}
+          userName={displayName(current)}
+        />
       )}
     </>
   );

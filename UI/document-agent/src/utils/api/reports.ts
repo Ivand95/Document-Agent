@@ -29,3 +29,10 @@ export const listReports = (token: string, signal?: AbortSignal) =>
 
 export const deleteReport = (token: string, id: string) =>
   http.delete(`/reports/${encodeURIComponent(id)}`, bearer(token));
+
+/** A report as GET /admin/reports lists it (an admin of the `reports` area) */
+export type AdminReport = SavedReport & { user_id: string };
+
+/** A user's reports, for an admin of the `reports` area; download them with GET /reports/{id}/download (audited) */
+export const listUserReports = (token: string, userId: string, signal?: AbortSignal) =>
+  http.get<{ reports: AdminReport[] }>("/admin/reports", { ...bearer(token), params: { user_id: userId }, signal });

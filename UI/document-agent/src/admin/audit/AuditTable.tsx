@@ -4,6 +4,7 @@ import { IconButton } from "@mui/material";
 import { useId, useState } from "react";
 import { Link } from "react-router";
 import type { AuditEntry } from "../../utils/api/audit";
+import { useAdmin } from "../adminContext";
 import type { AdminArea } from "../areas";
 import { DataTable, type Column } from "../components/DataTable";
 import { RelativeTime } from "../components/RelativeTime";
@@ -16,8 +17,10 @@ import {
   isHighlighted,
   outcomeLabel,
   outcomeTone,
+  reportOwnerLink,
   resourceLink,
   resourceTypeLabel,
+  skillLink,
 } from "./auditLabels";
 import { AUDIT_PAGE_SIZE } from "./auditSearch";
 import "./audit.css";
@@ -36,8 +39,13 @@ interface AuditTableProps {
 }
 
 const ResourceCell = ({ entry, openAreas }: { entry: AuditEntry; openAreas: readonly AdminArea[] }) => {
+  // Hooks before the early return
+  const { permissions } = useAdmin();
   if (!entry.resource_type && !entry.resource_id) return <span>—</span>;
-  const link = resourceLink(entry.resource_type, entry.resource_id, openAreas);
+  const link =
+    reportOwnerLink(entry, openAreas, permissions.admin_areas) ??
+    skillLink(entry, openAreas) ??
+    resourceLink(entry.resource_type, entry.resource_id, openAreas);
   return (
     <div className="admin-audit-cell">
       <span>{resourceTypeLabel(entry.resource_type)}</span>

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { IMPLEMENTED, firstAreaPath, scopeLabel, visibleAreas, visibleGroups, type AdminArea } from "./areas";
 
 const ALL: ReadonlySet<AdminArea> = new Set<AdminArea>([
-  "users", "rbac", "audit", "capabilities", "prompt_tools", "code_tools", "models", "ingestion",
+  "users", "rbac", "audit", "capabilities", "prompt_tools", "code_tools", "skills", "models", "ingestion",
 ]);
 
 describe("visibleAreas", () => {
@@ -31,6 +31,12 @@ describe("visibleAreas", () => {
   it("shows the Herramientas de código area in this build, after Herramientas de prompt", () => {
     expect(IMPLEMENTED.has("code_tools")).toBe(true);
     expect(visibleAreas(["code_tools", "prompt_tools"]).map((a) => a.path)).toEqual(["prompt-tools", "code-tools"]);
+  });
+
+  it("shows the Skills area in this build, after Herramientas de código in Herramientas e IA", () => {
+    expect(IMPLEMENTED.has("skills")).toBe(true);
+    expect(visibleAreas(["models", "skills", "code_tools"]).map((a) => a.path)).toEqual(["code-tools", "skills", "models"]);
+    expect(visibleGroups(["skills"]).map((g) => g.label)).toEqual(["Herramientas e IA"]);
   });
 });
 
