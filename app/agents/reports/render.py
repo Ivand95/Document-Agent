@@ -1,16 +1,20 @@
-"""Where the report generator (WP11) plugs in.
+"""Where the report generator (WP11, reports/generator.py) plugs in.
 
-WP11 registers a renderer: renderer(access, report) -> {"file_id", "filename", "format", "url"} or None.
-`report` is {"format", "title", "markdown", "figures", "sources", "result_ids", "skill"}; the renderer reads
-whole tool outputs with results.get(access.user_id, result_id) and the skill's templates with
-capabilities.skills.runtime.file_bytes. Until one is registered, every report is answered in the chat.
+The API registers it at start-up when files can be kept (CAPABILITY_SECRET_KEY set):
+renderer(access, report) -> {"file_id", "filename", "format", "extension", "size_bytes", "url", "expires_at",
+"notes"} or None. `report` is {"format", "title", "markdown", "figures", "sources", "result_ids", "tables",
+"charts", "skill", "skill_name", "requested_by", "period", "unverified", "data_class"}; tables and charts name
+where their rows are (result_id + path), and the renderer reads whole tool outputs with
+results.get(access.user_id, result_id). Without a renderer, every report is answered in the chat.
 """
 import logging
 from collections.abc import Awaitable, Callable
 
 log = logging.getLogger("agent")
 
-FILE_FORMATS = ("csv", "xlsx", "pdf", "html", "docx", "pptx")
+FILE_FORMATS = ("md", "csv", "xlsx", "pdf", "html", "pptx")
+FORMAT_NAMES = {"md": "Markdown", "csv": "CSV", "xlsx": "Excel", "pdf": "PDF", "html": "página web HTML",
+                "pptx": "PowerPoint"}
 Renderer = Callable[[object, dict], Awaitable[dict | None]]
 _renderer: Renderer | None = None
 

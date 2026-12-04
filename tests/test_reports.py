@@ -253,7 +253,7 @@ class RenderTest(ReportCase):
         self.script = [plan_reply(fmt="xlsx"), response(None, tool_calls=[tool_call()]), response("Listo"), draft()]
         report = self.run_report()
         self.assertIsNone(report["file"])
-        self.assertIn("generación de archivos (xlsx) aún no está disponible", report["answer"])
+        self.assertIn("No pude generar el archivo xlsx", report["answer"])
 
     def test_renderer_gets_the_whole_outputs(self):
         seen = {}

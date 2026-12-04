@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
 
 from api import attachments as chat_attachments, auth, chat, me  # noqa: E402
 from api import conversations as chat_conversations  # noqa: E402
+from api import reports as report_files  # noqa: E402
 from api.internal import code_tools as internal_code_tools  # noqa: E402
 from api.admin import audit as admin_audit  # noqa: E402
 from api.admin import capabilities as admin_capabilities  # noqa: E402
@@ -28,6 +29,8 @@ from api.admin import skills as admin_skills  # noqa: E402
 from api.admin import users as admin_users  # noqa: E402
 from capabilities.registry import sync_native_tools  # noqa: E402
 from conversations import manager as conversation_manager, service as conversation_service  # noqa: E402
+from agents.reports import render as report_render  # noqa: E402
+from reports import generator as report_generator, service as report_service  # noqa: E402
 from capabilities.skills.service import sync_builtin as sync_builtin_skills  # noqa: E402
 from core.security import frontend_origins, is_production, validate_settings  # noqa: E402
 from db.db_setup import ensure_database  # noqa: E402
@@ -54,9 +57,16 @@ async def lifespan(_app: FastAPI):
     if not conversation_service.enabled():
         log.warning("CAPABILITY_SECRET_KEY is not set: chat conversations are not saved (no reconnecting)")
     sweeper = asyncio.create_task(conversation_manager.run_sweeper())
+    # Report files (WP11): generated only when they can be kept encrypted; expired ones are deleted
+    if report_service.enabled():
+        report_render.register(report_generator.generate)
+    else:
+        log.warning("CAPABILITY_SECRET_KEY is not set: reports are answered in the chat only (no files)")
+    report_sweeper = asyncio.create_task(report_service.run_sweeper())
     yield
     warm_up.cancel()
     sweeper.cancel()
+    report_sweeper.cancel()
 
 
 def sync_native_tools_safely():
@@ -94,6 +104,7 @@ app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(chat_attachments.router)
 app.include_router(chat_conversations.router)
+app.include_router(report_files.router)
 app.include_router(admin_ingestion.router)
 app.include_router(admin_users.router)
 app.include_router(admin_rbac.router)

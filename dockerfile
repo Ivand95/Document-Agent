@@ -22,6 +22,9 @@ COPY pyproject.toml uv.lock ./
 
 RUN uv sync --no-dev
 
+# Report charts: build matplotlib's font cache now, not on the first report (it takes ~30 s)
+RUN uv run --no-sync python -c "import matplotlib.font_manager"
+
 COPY app/ ./app/
 COPY jobs/ ./jobs/
 

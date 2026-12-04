@@ -27,6 +27,7 @@ from capabilities.skills import service as skills_service  # noqa: E402
 from conversations import files as conversation_files  # noqa: E402
 from conversations import manager as conversation_manager  # noqa: E402
 from conversations import service as conversation_service  # noqa: E402
+from reports import service as report_service  # noqa: E402
 from rbac.model import Grant, Mapping, Policy, Role, Rule, Subject  # noqa: E402
 
 from fake_postgrest import FakeBucket, FakeDB  # noqa: E402
@@ -41,9 +42,9 @@ ROLES_SEED = re.compile(r"insert into @@schema@@\.roles \(key, name, description
 
 # Every registry reads an empty in-memory database unless a test installs FakeRBAC with its own
 registry._db = model_registry._db = model_usage._db = code_tools_service._db = skills_service._db = FakeDB()
-conversation_service._db = FakeDB()
+conversation_service._db = report_service._db = FakeDB()
 _default_bucket = FakeBucket()
-conversation_files._bucket = lambda: _default_bucket
+conversation_files._bucket = report_service._bucket = lambda: _default_bucket
 model_usage.SYNCHRONOUS = True
 NAMESPACE = uuid.UUID("6f1c1d1e-0000-4000-8000-000000000005")
 
@@ -219,10 +220,12 @@ class FakeRBAC:
         patchers = [mock.patch.object(service, n, getattr(self, n)) for n in ("load_policy", "load_subject")]
         patchers.append(mock.patch.object(audit, "record", self.record))
         for module in (registry, model_registry, model_usage, users_service, service, code_tools_service,
-                       skills_service, conversation_service):
+                       skills_service, conversation_service, report_service):
             patchers.append(mock.patch.object(module, "_db", self.db))
         self.bucket = FakeBucket()
         patchers.append(mock.patch.object(conversation_files, "_bucket", lambda: self.bucket))
+        self.report_bucket = FakeBucket()
+        patchers.append(mock.patch.object(report_service, "_bucket", lambda: self.report_bucket))
         for patcher in patchers:
             patcher.start()
             testcase.addCleanup(patcher.stop)

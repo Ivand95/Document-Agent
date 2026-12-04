@@ -30,6 +30,7 @@ ADMIN_AREAS = {
     "prompt_tools": "Herramientas de prompt",
     "code_tools": "Herramientas de código",
     "skills": "Skills",
+    "reports": "Informes generados",
 }
 
 # Features of the agents that can be switched per role or user (0013), e.g. attaching files in the chat

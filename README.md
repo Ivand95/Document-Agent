@@ -284,8 +284,47 @@ under a `result_id`; the model sees a preview. While it works the socket sends
 
 Limits per role, in the constraints of the `use` permission on the agent: `reports_per_hour` (default 30,
 counted per API process) and `max_tool_calls` (default 12, at most 40). Rows are limited per tool
-(`max_rows` on the capability permission). Files (xlsx, pdf...) come with WP11: until a renderer is
-registered in `agents/reports/render.py`, reports are answered in the chat.
+(`max_rows` on the capability permission).
+
+### Report files
+
+A user can ask for the report as a file: `md`, `csv`, `xlsx`, `pdf`, `html` or `pptx` ("en Excel", "como
+presentación"...). The plan picks the format; the answer then carries
+`file: {file_id, filename, format, extension, size_bytes, url, expires_at}` and says so in its text.
+
+- **Numbers come from the tools, not the model.** The model writes the text and key figures, and says
+  where each table is (`result_id` + a path in the tool output, e.g. `accounts[].campaigns`, plus the
+  columns and their Spanish labels) and how to chart it (bar, line or pie over a table's columns). The rows
+  are read from the whole tool outputs (`reports/tables.py`). A table or chart that can't be built is
+  left out and noted in the file and the chat.
+- **Every file has** the title, who asked, when, the period, the key figures, the text, the tables,
+  anything unverified, notes, and the sources (tool, operation, period, filters).
+- **Formats:**
+  - `md`: Markdown.
+  - `csv`: UTF-8 with BOM, one table; several tables come as a zip.
+  - `xlsx`: typed cells, frozen and filtered headers, native charts, and a "Fuentes" sheet.
+  - `pdf`: reportlab. It needs no system libraries; the text uses the DejaVu fonts shipped with matplotlib.
+  - `html`: one self-contained page. Everything is escaped, there is no script, and its CSP blocks
+    loading anything.
+  - `pptx`: 16:9 slides with native, editable charts and tables.
+- **Long tables are cut in some formats, with a note:** md, pdf, html and pptx show their first rows (pptx
+  also only the first 8 columns, pdf the first 10). xlsx and csv hold the whole table, up to 10,000 rows.
+- **Branding:** `REPORT_BRAND_NAME` (default "Cooperativa Barcelona") and `REPORT_BRAND_COLOR` (a
+  `#RRGGBB` color). No logo yet (Q10).
+- **Storage:** the file is encrypted with `CAPABILITY_SECRET_KEY` in the private bucket `reports`
+  (`REPORTS_BUCKET`, created by migration 0017), at `<user_id>/<id>`. Titles are encrypted too.
+  - Files are deleted after `REPORT_RETENTION_DAYS` (default 30).
+  - A file over `REPORT_MAX_FILE_MB` (default 25) is not kept: the report stays in the chat.
+  - Without `CAPABILITY_SECRET_KEY`, no files are made and reports are answered in the chat.
+- **API:** files are downloaded only through the API, never from a bucket URL.
+  - `GET /reports`: the user's reports.
+  - `GET /reports/{id}/download`: the file, as an attachment with `nosniff` and a sandbox CSP. Send the
+    `Authorization` header (fetch it into a blob).
+  - `DELETE /reports/{id}`: deletes the report.
+  - These need `use` on the reports agent; a user only sees their own reports.
+  - Admins of the new `reports` admin area (role `admin`) can list a user's reports with
+    `GET /admin/reports?user_id=` and download any of them. Each such download is audited
+    (`report.download`).
 
 ## Running Agent in the console:
 

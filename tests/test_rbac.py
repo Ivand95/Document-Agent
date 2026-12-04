@@ -19,7 +19,8 @@ from rbac_fixtures import FakeRBAC, role_id, rule, seed_data, seed_policy  # noq
 
 POSITIONS = (None, "", "Analista", "GR - Director", "gr - director", " GR - Director", "GR-Director", "Director GR - ")
 DEPARTMENTS = (*DEPARTMENT_LIST, None, "", " ", "Desconocido", "General")
-ADMIN_AREAS_OF_ADMIN = ["ingestion", "users", "rbac", "audit", "capabilities", "models", "prompt_tools"]  # 0005-0008
+ADMIN_AREAS_OF_ADMIN = ["ingestion", "users", "rbac", "audit", "capabilities", "models", "prompt_tools",
+                        "reports"]  # 0005-0008, 0017
 
 
 def access(department="Tecnología", position="Analista", status="active", roles=(), rules=(), policy=None,
