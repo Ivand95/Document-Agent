@@ -55,6 +55,21 @@ describe("buildMatrix", () => {
       ["doc_category", "use"],
       ["capability", "use"],
       ["model", "use"],
+      ["feature", "use"],
+    ]);
+  });
+
+  it("lists the features of the catalog under «Funciones»", () => {
+    const withFeatures: Catalog = {
+      ...catalog,
+      resources: { ...catalog.resources, feature: [{ id: "chat_attachments", label: "Adjuntar archivos en el chat" }] },
+    };
+    const allow = rule({ resource_type: "feature", resource_id: "chat_attachments" });
+    const groups = buildMatrix(withFeatures, [allow], { superAdmin: false });
+    const features = groups.find((g) => g.type === "feature")!;
+    expect(features.label).toBe("Funciones");
+    expect(features.rows.map((r) => [r.id, r.label, r.value])).toEqual([
+      ["chat_attachments", "Adjuntar archivos en el chat", "allow"],
     ]);
   });
 

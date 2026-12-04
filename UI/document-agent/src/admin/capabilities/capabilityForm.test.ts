@@ -155,3 +155,35 @@ describe("configErrorField", () => {
     expect(configErrorField("Ya existe.")).toBeNull();
   });
 });
+
+describe("guard", () => {
+  it("is read from the config, empty without one", () => {
+    expect(formFromCapability(capability({})).guard).toBe("");
+    const config = { transport: "streamable_http", url: "https://mcp.example.com", guard: "meta_ads" };
+    expect(formFromCapability(capability({ config })).guard).toBe("meta_ads");
+    expect(emptyForm("mcp").guard).toBe("");
+  });
+
+  it("is sent for an MCP when chosen and dropped with «Ninguno», even if the config had one", () => {
+    const base = { ...capability({}).config, guard: "meta_ads" };
+    const form = formFromCapability(capability({ config: base }));
+    expect(formConfig({ ...form, guard: "gohighlevel" }, base).guard).toBe("gohighlevel");
+    expect("guard" in formConfig({ ...form, guard: "" }, base)).toBe(false);
+  });
+
+  it("is never sent for a CLI", () => {
+    const config = formConfig({ ...emptyForm("cli"), executable: "git", guard: "meta_ads" }, { guard: "meta_ads" });
+    expect("guard" in config).toBe(false);
+  });
+
+  it("rejects a malformed name", () => {
+    const form = { ...emptyForm("mcp"), key: "srv", name: "Srv", url: "https://mcp.example.com" };
+    expect(validateForm({ ...form, guard: "Meta" }, { creating: true }).guard).toBe("Nombre de guard no válido.");
+    expect(validateForm({ ...form, guard: "meta_ads" }, { creating: true }).guard).toBeUndefined();
+    expect(validateForm({ ...form, guard: "" }, { creating: true }).guard).toBeUndefined();
+  });
+
+  it("maps a backend error about the guard to its field", () => {
+    expect(configErrorField("config: guard: String should match pattern")).toBe("guard");
+  });
+});

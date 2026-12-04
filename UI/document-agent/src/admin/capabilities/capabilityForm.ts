@@ -18,12 +18,15 @@ export interface CapabilityForm {
   args: string;
   executable: string;
   timeout: string;
+  /** Read-only guard of an MCP (app/capabilities/guards.py); "" = none */
+  guard: string;
 }
 
 export type FormErrors = Partial<Record<keyof CapabilityForm, string>>;
 
 const KEY = /^[a-z][a-z0-9_]{1,62}$/; // app/capabilities/catalog.py KEY_PATTERN
 const PLAIN_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/; // app/capabilities/configs.py
+const GUARD = /^[a-z][a-z0-9_]{1,40}$/; // app/capabilities/configs.py MCPConfig.guard
 const MAX_ARGS = 20;
 
 export const emptyForm = (kind: "mcp" | "cli"): CapabilityForm => ({
@@ -39,6 +42,7 @@ export const emptyForm = (kind: "mcp" | "cli"): CapabilityForm => ({
   args: "",
   executable: "",
   timeout: "30",
+  guard: "",
 });
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -62,6 +66,7 @@ export const formFromCapability = (capability: Capability): CapabilityForm => {
     args: Array.isArray(config.args) ? argText(config.args.map(String)) : "",
     executable: text(config.executable),
     timeout: typeof config.timeout_seconds === "number" ? String(config.timeout_seconds) : "30",
+    guard: text(config.guard),
   };
 };
 
@@ -172,6 +177,7 @@ export const validateForm = (form: CapabilityForm, options: { creating: boolean 
     if (!Number.isInteger(timeout) || timeout < 1 || timeout > 300) errors.timeout = "Entre 1 y 300 segundos.";
   }
   if (form.kind === "mcp") {
+    if (form.guard && !GUARD.test(form.guard)) errors.guard = "Nombre de guard no válido.";
     if (form.transport === "streamable_http") {
       const problem = urlError(form.url);
       if (problem) errors.url = problem;
@@ -188,17 +194,18 @@ export const validateForm = (form: CapabilityForm, options: { creating: boolean 
   return errors;
 };
 
-const FORM_KEYS = ["transport", "url", "command", "args", "executable", "timeout_seconds"];
+const FORM_KEYS = ["transport", "url", "command", "args", "executable", "timeout_seconds", "guard"];
 
-/** The config to send. `base`: the current config, whose other keys (rate_per_minute, guard…) are kept. */
+/** The config to send. `base`: the current config, whose other keys (rate_per_minute…) are kept. */
 export const formConfig = (form: CapabilityForm, base: Record<string, unknown> = {}): Record<string, unknown> => {
   const kept = Object.fromEntries(Object.entries(base).filter(([key]) => !FORM_KEYS.includes(key)));
   const timeout_seconds = Number(form.timeout);
   if (form.kind === "cli") return { ...kept, executable: form.executable.trim(), timeout_seconds };
   if (form.kind !== "mcp") return { ...base };
+  const guard = form.guard ? { guard: form.guard } : {};
   return form.transport === "streamable_http"
-    ? { transport: form.transport, url: form.url.trim(), timeout_seconds, ...kept }
-    : { transport: form.transport, command: form.command.trim(), args: argList(form.args), timeout_seconds, ...kept };
+    ? { transport: form.transport, url: form.url.trim(), timeout_seconds, ...guard, ...kept }
+    : { transport: form.transport, command: form.command.trim(), args: argList(form.args), timeout_seconds, ...guard, ...kept };
 };
 
 const FIELD_PATTERNS: [RegExp, keyof CapabilityForm][] = [
@@ -207,6 +214,7 @@ const FIELD_PATTERNS: [RegExp, keyof CapabilityForm][] = [
   [/\bcommand\b/, "command"],
   [/\bargs\b/, "args"],
   [/\bexecutable\b/, "executable"],
+  [/\bguard\b/, "guard"],
   [/^key\b/, "key"],
   [/^name\b/, "name"],
   [/^description\b/, "description"],

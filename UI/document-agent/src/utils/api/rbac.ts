@@ -1,6 +1,6 @@
 import { bearer, http } from "../axios";
 
-export type ResourceType = "agent" | "admin_area" | "doc_category" | "capability" | "model";
+export type ResourceType = "agent" | "admin_area" | "doc_category" | "capability" | "model" | "feature";
 export type PermissionAction = "use" | "configure" | "admin";
 export type Effect = "allow" | "deny";
 export type SubjectType = "role" | "user";
