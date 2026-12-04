@@ -24,6 +24,6 @@ export const socketClosedNotice = ({
 }): string | null => {
   if (explained || code === NORMAL_CLOSE) return null;
   return ready
-    ? "Se perdió la conexión con el asistente. Recarga la página para continuar."
-    : "No se pudo conectar con el asistente. Recarga la página para intentarlo de nuevo.";
+    ? "Se perdió la conexión con el asistente."
+    : "No se pudo conectar con el asistente.";
 };
