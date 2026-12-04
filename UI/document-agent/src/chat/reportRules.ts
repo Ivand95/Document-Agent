@@ -40,3 +40,19 @@ export const toolsOffLabel = (mcps: McpToggle[] | null): string => {
   if (off === 0) return "Más opciones";
   return off === 1 ? "Más opciones (1 herramienta desactivada)" : `Más opciones (${off} herramientas desactivadas)`;
 };
+
+/** The file name of a Content-Disposition header (RFC 5987 filename* first), or null */
+export const filenameFromDisposition = (header: string | null | undefined): string | null => {
+  if (!header) return null;
+  const encoded = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded[1].trim().replace(/^"|"$/g, ""));
+    } catch {
+      // A malformed encoding: fall back to the plain name
+    }
+  }
+  const plain = /filename\s*=\s*"([^"]*)"|filename\s*=\s*([^;]+)/.exec(header);
+  const name = (plain?.[1] ?? plain?.[2] ?? "").trim();
+  return name || null;
+};

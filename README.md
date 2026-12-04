@@ -317,7 +317,9 @@ presentación"...). The plan picks the format; the answer then carries
   - A file over `REPORT_MAX_FILE_MB` (default 25) is not kept: the report stays in the chat.
   - Without `CAPABILITY_SECRET_KEY`, no files are made and reports are answered in the chat.
 - **API:** files are downloaded only through the API, never from a bucket URL.
-  - `GET /reports`: the user's reports.
+  - `GET /reports`: the user's reports, each with the `conversation_id` of the chat conversation it was
+    generated in (migration 0018; null for older ones). `GET /reports?conversation_id=<id>` lists only
+    that conversation's. Reports outlive their conversation (no foreign key).
   - `GET /reports/{id}/download`: the file, as an attachment with `nosniff` and a sandbox CSP. Send the
     `Authorization` header (fetch it into a blob).
   - `DELETE /reports/{id}`: deletes the report.

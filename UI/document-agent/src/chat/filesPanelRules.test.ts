@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filesBadgeCount, generatedFiles, pendingSummary, readPanelPref, writePanelPref, PANEL_PREF_KEY } from "./filesPanelRules";
+import { filesBadgeCount, pendingSummary, readPanelPref, writePanelPref, PANEL_PREF_KEY } from "./filesPanelRules";
 
 const p = (status: "uploading" | "ready" | "sent" | "error") => ({ status });
 
@@ -21,16 +21,6 @@ describe("pendingSummary", () => {
       tone: "info",
       text: "📎 2 archivos se añadirán a la conversación al enviar",
     });
-  });
-});
-
-describe("generatedFiles", () => {
-  const file = (id: string) => ({ file_id: id, filename: `${id}.xlsx`, format: "xlsx", url: `/f/${id}` });
-  const report = (f: ReturnType<typeof file> | null) => ({ unverified: [], file: f, format: null, skill: null });
-  it("lists the files newest first without duplicates", () => {
-    expect(
-      generatedFiles([{ report: report(file("a")) }, {}, { report: report(null) }, { report: report(file("b")) }, { report: report(file("a")) }]),
-    ).toEqual([file("a"), file("b")]);
   });
 });
 

@@ -15,12 +15,14 @@ import { visibleAreas } from "../admin/areas";
 import { ThemeToggle } from "../components/ThemeToggle";
 import type { Attachment } from "../utils/api/attachments";
 import type { SavedConversation } from "../utils/api/conversations";
+import type { SavedReport } from "../utils/api/reports";
 import { apiErrorMessage } from "../utils/apiError";
 import { logoutSession } from "../utils/axios";
 import { useMyPermissions } from "../utils/permissions";
 import { AGENTS, API_AGENT_IDS } from "./agents";
 import { acceptAttr } from "./attachmentRules";
 import { ChatOptionsMenu } from "./ChatOptionsMenu";
+import { ChatTokenContext } from "./chatAuth";
 import { chatContainer } from "./chatContainer";
 import type { AgentId, ApiAgentId, UserInfo } from "./chatTypes";
 import { Composer } from "./Composer";
@@ -38,16 +40,18 @@ import {
   writeStored,
 } from "./conversationChoice";
 import { DropOverlay } from "./DropOverlay";
-import { filesBadgeCount, generatedFiles } from "./filesPanelRules";
+import { filesBadgeCount } from "./filesPanelRules";
 import { MessageList } from "./MessageList";
 import { PendingFilesNote } from "./PendingFilesNote";
 import { progressSteps } from "./reportRules";
+import { ReportsPanel } from "./ReportsPanel";
 import { UserMenu } from "./UserMenu";
 import { useAttachments } from "./useAttachments";
 import { useChatSocket } from "./useChatSocket";
 import { useConversations } from "./useConversations";
 import { useFilesPanel } from "./useFilesPanel";
 import { blockFileDrops, useFileDrop } from "./useFileDrop";
+import { useReports } from "./useReports";
 import { WelcomeScreen } from "./WelcomeScreen";
 import "./style.css";
 
@@ -106,6 +110,9 @@ export const Chat = (props: {
   const [toDelete, setToDelete] = useState<Deletable | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [reportToDelete, setReportToDelete] = useState<SavedReport | null>(null);
+  const [reportDeleting, setReportDeleting] = useState(false);
+  const [reportDeleteError, setReportDeleteError] = useState<string | null>(null);
   // This tab's conversation per agent: mirrors sessionStorage so rendering stays pure
   const [stored, setStored] = useState<Record<ApiAgentId, string | null>>(
     () => ({
@@ -134,6 +141,8 @@ export const Chat = (props: {
     target.agent === "document" &&
     !!permissions?.features?.includes("chat_attachments");
   const attachments = useAttachments(token, target.seq, canAttach);
+  // Reports agent: the user's saved reports (the files panel)
+  const reports = useReports(token, target.agent === "reports");
 
   // An admin may revoke the agent in use: fall back to the documents agent (adjusted during render)
   if (!agents.some((a) => a.id === target.agent)) {
@@ -194,10 +203,11 @@ export const Chat = (props: {
         if (!unsaved && (hasHistory || target.conversationId))
           remember(apiAgent, id);
       },
-      onAnswer: (id) => {
+      onAnswer: (id, withFile) => {
         attachments.settle();
         if (id && !unsaved) remember(apiAgent, id);
         void conversations.reload();
+        if (withFile) void reports.reload();
       },
       onMessageError: () => attachments.restore(),
       onLost: (code, lostId) => {
@@ -224,8 +234,7 @@ export const Chat = (props: {
   const openId = socket.conversationId ?? target.conversationId;
   const refusal = socket.refusal;
   const files = socket.attachments;
-  // The files panel: documents (with the feature, or with files to remove) and reports (generated files)
-  const generated = generatedFiles(socket.messages);
+  // The files panel: documents (with the feature, or with files to remove) and reports (the user's saved reports)
   const filesMode: "attachments" | "generated" | null =
     target.agent === "reports"
       ? "generated"
@@ -236,7 +245,7 @@ export const Chat = (props: {
   const badge = filesBadgeCount(
     files.length,
     attachments.pending,
-    filesMode === "generated" ? generated.length : 0,
+    filesMode === "generated" ? (reports.data?.reports.length ?? 0) : 0,
   );
   const fileCount =
     files.length +
@@ -266,6 +275,7 @@ export const Chat = (props: {
   const filesPanelContent = filesMode && (
     <ConversationFilesPanel
       id={FILES_PANEL_ID}
+      title={filesMode === "generated" ? "Tus informes" : "Archivos de la conversación"}
       mode={filesMode}
       files={files}
       pending={attachments.pending}
@@ -273,7 +283,19 @@ export const Chat = (props: {
       removeError={attachments.removeError}
       disabled={socket.thinking}
       canAttach={canAttach}
-      generated={generated}
+      reportsContent={
+        <ReportsPanel
+          list={reports.data}
+          error={reports.error}
+          conversationId={openId}
+          onRetry={() => void reports.reload()}
+          onDelete={(report) => {
+            setReportDeleteError(null);
+            setReportToDelete(report);
+          }}
+          onMissing={() => void reports.reload()}
+        />
+      }
       onRemoveFile={(file) => void removeConversationFile(file)}
       onRemovePending={attachments.removePending}
       onClose={filesPanel.hide}
@@ -349,6 +371,20 @@ export const Chat = (props: {
     }
   };
 
+  const confirmReportDelete = async () => {
+    if (!reportToDelete) return;
+    setReportDeleting(true);
+    setReportDeleteError(null);
+    try {
+      await reports.remove(reportToDelete.id);
+      setReportToDelete(null);
+    } catch (e) {
+      setReportDeleteError(apiErrorMessage(e));
+    } finally {
+      setReportDeleting(false);
+    }
+  };
+
   const handleLogout = () => {
     // Revoke the token on the server; the local sign-out must not depend on it
     logoutSession(token).catch(() => {});
@@ -415,6 +451,7 @@ export const Chat = (props: {
   );
 
   return (
+    <ChatTokenContext.Provider value={token}>
     <div className="chat-dashboard" {...blockFileDrops}>
       {isMobile ? (
         <Drawer
@@ -458,11 +495,9 @@ export const Chat = (props: {
             {filesMode && (
               <IconButton
                 ref={filesPanel.anchorRef}
-                aria-label={
-                  filesPanel.open
-                    ? "Ocultar archivos de la conversación"
-                    : "Mostrar archivos de la conversación"
-                }
+                aria-label={`${filesPanel.open ? "Ocultar" : "Mostrar"} ${
+                  filesMode === "generated" ? "tus informes" : "archivos de la conversación"
+                }`}
                 aria-expanded={filesPanel.open}
                 aria-controls={FILES_PANEL_ID}
                 onClick={filesPanel.toggle}
@@ -572,6 +607,15 @@ export const Chat = (props: {
         onCancel={() => setToDelete(null)}
         onConfirm={() => void confirmDelete()}
       />
+      <ConfirmDeleteDialog
+        conversation={reportToDelete && { id: reportToDelete.id, title: reportToDelete.title || "Informe" }}
+        message="No se puede deshacer."
+        busy={reportDeleting}
+        error={reportDeleteError}
+        onCancel={() => setReportToDelete(null)}
+        onConfirm={() => void confirmReportDelete()}
+      />
     </div>
+    </ChatTokenContext.Provider>
   );
 };

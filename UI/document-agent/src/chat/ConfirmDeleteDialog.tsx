@@ -17,6 +17,8 @@ interface ConfirmDeleteDialogProps {
   error: string | null;
   onCancel: () => void;
   onConfirm: () => void;
+  /** The text under the title; default: a conversation's («Se borran también sus archivos…») */
+  message?: string;
 }
 
 export const ConfirmDeleteDialog = ({
@@ -25,6 +27,7 @@ export const ConfirmDeleteDialog = ({
   error,
   onCancel,
   onConfirm,
+  message = "Se borran también sus archivos. No se puede deshacer.",
 }: ConfirmDeleteDialogProps) => {
   const titleId = useId();
   const title = conversation?.title || "esta conversación";
@@ -40,9 +43,7 @@ export const ConfirmDeleteDialog = ({
     >
       <DialogTitle id={titleId}>¿Borrar «{title}»?</DialogTitle>
       <DialogContent>
-        <p className="chat-dialog-text">
-          Se borran también sus archivos. No se puede deshacer.
-        </p>
+        <p className="chat-dialog-text">{message}</p>
         {error && (
           <p className="chat-dialog-error" role="alert">
             {error}

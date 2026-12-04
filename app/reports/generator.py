@@ -22,7 +22,7 @@ async def generate(access, report: dict) -> dict | None:
     try:
         row = await asyncio.to_thread(service.store, access.user_id, doc.title, report["format"], rendered.extension,
                                       rendered.media_type, rendered.data, sources,
-                                      report.get("data_class") or "internal")
+                                      report.get("data_class") or "internal", report.get("conversation_id"))
     except service.ReportFileError:
         log.warning("A %s report was too big to keep (%d bytes)", report["format"], len(rendered.data))
         return None

@@ -6,6 +6,7 @@ import io
 import json
 import sys
 import unittest
+import uuid
 import zipfile
 from unittest import mock
 from datetime import datetime, timedelta, timezone
@@ -277,8 +278,11 @@ class StorageCase(ReportCase):
         self.headers = {"Authorization": f"Bearer {security.create_access_token(self.claims)}"}
         self.access = type("A", (), {"user_id": self.claims["user_id"]})()
 
-    def generate(self, fmt="xlsx"):
-        return asyncio.run(generator.generate(self.access, make_report(self.claims["user_id"], fmt)))
+    def generate(self, fmt="xlsx", conversation_id=None):
+        report = make_report(self.claims["user_id"], fmt)
+        if conversation_id is not None:
+            report["conversation_id"] = conversation_id
+        return asyncio.run(generator.generate(self.access, report))
 
 
 class StorageTest(StorageCase):
@@ -323,6 +327,23 @@ class ApiTest(StorageCase):
         self.assertEqual(self.client.delete(f"/reports/{file['file_id']}", headers=self.headers).status_code, 204)
         self.assertEqual(self.client.get(file["url"], headers=self.headers).status_code, 404)
         self.assertEqual(self.rbac.report_bucket.objects, {})
+
+    def test_list_by_conversation(self):
+        conversation = str(uuid.uuid4())
+        mine = self.generate("md", conversation_id=conversation)
+        other = self.generate("md", conversation_id=str(uuid.uuid4()))
+        loose = self.generate("md")
+        everything = self.client.get("/reports", headers=self.headers).json()["reports"]
+        self.assertEqual({r["id"] for r in everything}, {mine["file_id"], other["file_id"], loose["file_id"]})
+        self.assertEqual({r["id"]: r["conversation_id"] for r in everything}[mine["file_id"]], conversation)
+        self.assertIsNone({r["id"]: r["conversation_id"] for r in everything}[loose["file_id"]])
+        listed = self.client.get(f"/reports?conversation_id={conversation}", headers=self.headers).json()["reports"]
+        self.assertEqual([r["id"] for r in listed], [mine["file_id"]])
+        self.assertEqual(self.client.get("/reports?conversation_id=nope", headers=self.headers).status_code, 422)
+
+    def test_an_invalid_conversation_id_is_not_kept(self):
+        file = self.generate("md", conversation_id="not-a-uuid")
+        self.assertIsNone(service.get(file["file_id"])["conversation_id"])
 
     def test_other_users_get_404_and_admins_are_audited(self):
         file = self.generate("md")

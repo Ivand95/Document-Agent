@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { progressSteps, safeFileUrl, toolsOffLabel, unverifiedTitle } from "./reportRules";
+import { filenameFromDisposition, progressSteps, safeFileUrl, toolsOffLabel, unverifiedTitle } from "./reportRules";
 
 describe("progressSteps", () => {
   it("drops the trailing ellipsis and consecutive repeats; the last is current", () => {
@@ -52,5 +52,20 @@ describe("toolsOffLabel", () => {
     expect(toolsOffLabel([mcp(true)])).toBe("Más opciones");
     expect(toolsOffLabel([mcp(false), mcp(true)])).toBe("Más opciones (1 herramienta desactivada)");
     expect(toolsOffLabel([mcp(false), mcp(false)])).toBe("Más opciones (2 herramientas desactivadas)");
+  });
+});
+
+describe("filenameFromDisposition", () => {
+  it("prefers the UTF-8 name, then the plain one", () => {
+    expect(
+      filenameFromDisposition(`attachment; filename="Informe_2026-12-04.xlsx"; filename*=UTF-8''Informe%20de%20campa%C3%B1as.xlsx`),
+    ).toBe("Informe de campañas.xlsx");
+    expect(filenameFromDisposition('attachment; filename="informe.pdf"')).toBe("informe.pdf");
+    expect(filenameFromDisposition("attachment; filename=informe.csv")).toBe("informe.csv");
+  });
+
+  it("is null without a name", () => {
+    expect(filenameFromDisposition(null)).toBeNull();
+    expect(filenameFromDisposition("attachment")).toBeNull();
   });
 });

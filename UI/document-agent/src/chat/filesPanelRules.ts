@@ -1,5 +1,4 @@
 // src/chat/filesPanelRules.ts
-import type { Message, ReportFile } from "./chatTypes";
 import type { PendingStatus } from "./useAttachments";
 
 export interface PendingSummary {
@@ -28,19 +27,6 @@ export const pendingSummary = (pending: { status: PendingStatus }[]): PendingSum
           : `📎 ${waiting} archivos se añadirán a la conversación al enviar`,
     };
   return null;
-};
-
-/** The files the reports agent generated in this session, newest first, each once */
-export const generatedFiles = (messages: Pick<Message, "report">[]): ReportFile[] => {
-  const seen = new Set<string>();
-  const files: ReportFile[] = [];
-  for (const message of [...messages].reverse()) {
-    const file = message.report?.file;
-    if (!file || seen.has(file.file_id)) continue;
-    seen.add(file.file_id);
-    files.push(file);
-  }
-  return files;
 };
 
 /** The number on the panel button */
