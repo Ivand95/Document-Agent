@@ -12,7 +12,9 @@ guard → plan → prepare → act → verify → render → answer
 - verify: every figure the model reports must be in the output it cites (numbers compared after rounding)
   and every query must cover the period asked for. One correction round; what is still unverified is
   flagged in the answer.
-- render: a file through the WP11 renderer when the user asked for one and a renderer exists.
+- render: a file (md, csv, xlsx, pdf, html or pptx) through the WP11 renderer when the user asked for one
+  and a renderer exists. Its tables and charts name where their rows are (result_id + path in the output),
+  so their numbers are read from the tool outputs, never written by the model.
 - answer: the report in Markdown plus its sources (tool, operation and period of every output used),
   built from the calls themselves, never from the model's memory.
 
@@ -40,6 +42,7 @@ from capabilities.catalog import data_class_rank
 from capabilities.gateway import CapabilityError
 from capabilities.skills import runtime as skills
 from core import prompt_safety
+from reports import tables as report_tables
 from core.config import CHAT_MODEL
 from providers import gateway as model_gateway
 from providers.gateway import ModelError
@@ -51,14 +54,17 @@ MODEL_ENV = "REPORTS_AGENT_MODEL"
 HISTORY_MAX_MESSAGES = 8
 PREVIEW_CHARS = 12_000
 MAX_DESCRIPTION_CHARS = 300
-FORMATS = ("", "md", *report_render.FILE_FORMATS)
+FORMATS = ("", *report_render.FILE_FORMATS)
+MAX_FILE_TABLES = 10
+MAX_FILE_CHARTS = 6
 
 NO_MODEL = ("El asistente de informes no tiene un modelo disponible para ti. Pide a un administrador que "
             "habilite y te asigne el modelo del asistente.")
 NO_TOOLS = ("No tienes herramientas de datos disponibles para preparar informes. Pide a un administrador que "
             "te asigne las fuentes de datos que necesitas.")
 FAILED = "Lo siento, no pude preparar el informe. Intenta de nuevo en unos minutos."
-NO_FILE = ("La generación de archivos ({fmt}) aún no está disponible: te dejo el informe aquí en el chat.")
+NO_FILE = "No pude generar el archivo {fmt}: te dejo el informe aquí en el chat."
+FILE_READY = "Archivo generado: {filename} (disponible hasta el {until})."
 
 PLAN_PROMPT = """Eres el planificador del asistente de informes de Cooperativa Barcelona (CoopBarcelona).
 Hoy es {today} (zona horaria de la cooperativa). Decide qué hacer con el último mensaje del usuario.
@@ -78,7 +84,7 @@ herramientas no cubren, dilo). Vacío para "report".
 - period_preset, since, until: el periodo pedido (un preset de {presets}, o since/until YYYY-MM-DD). Si no se \
 indica periodo, usa period_preset "last_30_days". Deja vacío lo que no uses.
 - metrics: las métricas o datos pedidos, en pocas palabras.
-- format: el formato pedido ({formats}); vacío si no se pide ninguno.
+- format: el formato de archivo pedido ({formats}); vacío si no se pide un archivo (el informe va en el chat).
 Nunca inventes datos: tú solo planificas."""
 
 PLAN_SCHEMA = {
@@ -128,12 +134,24 @@ periodo viene. Si faltó algún dato, dilo.
 - figures: cada cifra importante del informe, con label, value (el número exactamente como aparece en la \
 salida de la herramienta, o redondeado), result_id (el de la salida de donde viene) y calculated (true si la \
 calculaste tú a partir de otras cifras, por ejemplo una suma o un porcentaje; en ese caso result_id puede ir vacío).
-No incluyas cifras que no estén en las salidas de las herramientas."""
+No incluyas cifras que no estén en las salidas de las herramientas.
+{file_rules}"""
+
+FILE_RULES = """El informe se entregará también como archivo {fmt}. Para sus tablas y gráficos no copies datos: \
+indica dónde están, y el archivo los leerá de las salidas completas.
+- tables (como máximo {max_tables}): cada tabla útil para el informe, con title, result_id, path (una de las \
+tablas que lista el atributo "tablas" de esa salida, tal cual) y columns (key: la columna tal como aparece en \
+"tablas" o en la salida, por ejemplo "spend" o "actions.lead"; label: su nombre en español). columns vacío = todas.
+- charts (como máximo {max_charts}, solo si ayudan): title, type (bar, line o pie), table (el número de la tabla \
+en tu lista, desde 1), x (la columna de las categorías o fechas) e y (columnas numéricas; pie usa solo la primera)."""
+
+NO_FILE_RULES = "tables y charts: listas vacías (no se genera archivo)."
 
 FIX_PROMPT = """Al comprobar el informe se encontraron estos problemas:
 {problems}
 
-Corrige el informe usando solo las salidas de las herramientas (abajo) y responde de nuevo en el mismo JSON.
+Corrige el informe usando solo las salidas de las herramientas (abajo) y responde de nuevo en el mismo JSON \
+(conserva sus tables y charts si siguen siendo válidos).
 Informe anterior:
 {draft}"""
 
@@ -149,8 +167,26 @@ DRAFT_SCHEMA = {
             "required": ["label", "value", "result_id", "calculated"],
             "additionalProperties": False,
         }},
+        "tables": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "result_id": {"type": "string"}, "path": {"type": "string"},
+                           "columns": {"type": "array", "items": {
+                               "type": "object",
+                               "properties": {"key": {"type": "string"}, "label": {"type": "string"}},
+                               "required": ["key", "label"], "additionalProperties": False}}},
+            "required": ["title", "result_id", "path", "columns"],
+            "additionalProperties": False,
+        }},
+        "charts": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"title": {"type": "string"}, "type": {"type": "string", "enum": ["bar", "line", "pie"]},
+                           "table": {"type": "integer"}, "x": {"type": "string"},
+                           "y": {"type": "array", "items": {"type": "string"}}},
+            "required": ["title", "type", "table", "x", "y"],
+            "additionalProperties": False,
+        }},
     },
-    "required": ["answer", "title", "figures"],
+    "required": ["answer", "title", "figures", "tables", "charts"],
     "additionalProperties": False,
 }
 
@@ -203,10 +239,10 @@ def _higher(a: str, b: str) -> str:
     return a if data_class_rank(a) >= data_class_rank(b) else b
 
 
-def _finish(text: str, data_class: str = "internal", **extra) -> dict:
-    """Ends the run with a plain answer (no tools were used)."""
+def _finish(text: str, data_class: str = "internal", model: str | None = None, **extra) -> dict:
+    """Ends the run with a plain answer (no tools were used). model: the model that was called, if any."""
     report = {"answer": text, "sources": [], "figures": [], "unverified": [], "file": None, "skill": None,
-              "format": None, **extra}
+              "format": None, "model": model, "capabilities": [], **extra}
     return {"done": True, "report": report, "messages": [AIMessage(content=text)]}
 
 
@@ -261,14 +297,29 @@ def _assistant_message(result) -> dict:
     return message
 
 
-def _preview(result: results.Result) -> str:
+def _preview(result: results.Result, with_tables: bool = False) -> str:
+    """What the model sees of an output; with_tables (a file was asked for) adds the tables it holds."""
     text = result.text
     cut = len(text) > PREVIEW_CHARS
     shown = text[:PREVIEW_CHARS] + ("\n[... vista previa recortada: la salida completa se guarda para el informe ...]"
                                     if cut else "")
     return prompt_safety.wrap_untrusted("tool_result", "output", [(
         {"capability": result.capability_key, "operation": result.operation, "result_id": result.id,
-         "periodo": _period_text(result.period) if result.period else None}, shown)])
+         "periodo": _period_text(result.period) if result.period else None,
+         "tablas": report_tables.describe(text) if with_tables else None}, shown)])
+
+
+def _file_format(state) -> str:
+    """The file format asked for, if a file can be made ("" otherwise)."""
+    fmt = (state.get("plan") or {}).get("format") or ""
+    return fmt if fmt in report_render.FILE_FORMATS and report_render.available() else ""
+
+
+def _compose_prompt(state) -> str:
+    fmt = _file_format(state)
+    rules = (FILE_RULES.format(fmt=fmt, max_tables=MAX_FILE_TABLES, max_charts=MAX_FILE_CHARTS) if fmt
+             else NO_FILE_RULES)
+    return COMPOSE_PROMPT.format(file_rules=rules)
 
 
 # --- Number checks ----------------------------------------------------------------------------------------
@@ -366,7 +417,9 @@ async def plan(state: ReportState, config: RunnableConfig = None):
     available = skills.available(access, model, session_off)
     prompt = PLAN_PROMPT.format(today=periods.today().isoformat(), tools=_tool_list(specs),
                                 skills=skills.listing(available) or "No hay skills disponibles.",
-                                presets=", ".join(periods.PRESETS), formats=", ".join(f for f in FORMATS if f))
+                                presets=", ".join(periods.PRESETS),
+                                formats=", ".join(f"{f} ({report_render.FORMAT_NAMES[f]})"
+                                                  for f in report_render.FILE_FORMATS))
     messages = [{"role": "system", "content": prompt + prompt_safety.UNTRUSTED_RULE}, *_history(state)]
     try:
         result = await model_gateway.chat(access, model, messages, history_class, json_schema=PLAN_SCHEMA,
@@ -380,9 +433,9 @@ async def plan(state: ReportState, config: RunnableConfig = None):
         return _finish(FAILED)
     intent = decided.get("intent")
     if intent in ("clarify", "chat"):
-        return _finish(decided.get("reply") or FAILED, history_class)
+        return _finish(decided.get("reply") or FAILED, history_class, model)
     if not specs:
-        return _finish(NO_TOOLS, history_class)
+        return _finish(NO_TOOLS, history_class, model)
     if decided.get("skill") not in {s.key for s in available}:
         decided["skill"] = ""
     if decided.get("format") not in FORMATS:
@@ -480,10 +533,10 @@ async def act(state: ReportState, config: RunnableConfig = None):
                                              args, out.data_class, out.full_text or out.text, out.truncated,
                                              _call_period(args))
                         result_ids.append(stored.id)
-                        content = _preview(stored)
+                        content = _preview(stored, with_tables=bool(_file_format(state)))
                 messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
         await _progress(config, "write", "Redactando el informe…")
-        messages.append({"role": "user", "content": COMPOSE_PROMPT})
+        messages.append({"role": "user", "content": _compose_prompt(state)})
         final = await model_gateway.chat(access, model, messages, data_class, json_schema=DRAFT_SCHEMA,
                                          agent_key=AGENT_KEY)
         draft = json.loads(final.content or "{}")
@@ -516,7 +569,8 @@ async def verify(state: ReportState, config: RunnableConfig = None):
     if not figure_problems or not run_results:
         return {"problems": problems}
     await _progress(config, "verify", "Comprobando las cifras…")
-    outputs = "\n".join(_preview(r) for r in run_results.values())
+    with_tables = bool(_file_format(state))
+    outputs = "\n".join(_preview(r, with_tables) for r in run_results.values())
     messages = [
         {"role": "system", "content": "Corriges informes de Cooperativa Barcelona usando solo las salidas de "
                                       "herramientas que se te dan." + prompt_safety.UNTRUSTED_RULE},
@@ -549,19 +603,36 @@ async def render(state: ReportState, config: RunnableConfig = None):
     fmt = state["plan"].get("format") or ""
     if fmt not in report_render.FILE_FORMATS:
         return {"file": None}
-    access = _conf(config)["access"]
+    notes = list(state.get("notes") or [])
     if not report_render.available():
-        return {"file": None, "notes": [*(state.get("notes") or []), NO_FILE.format(fmt=fmt)]}
+        return {"file": None, "notes": [*notes, NO_FILE.format(fmt=fmt)]}
+    conf = _conf(config)
+    access, claims = conf["access"], conf.get("claims") or {}
     await _progress(config, "render", f"Generando el archivo {fmt}…")
     run_results = _run_results(state, access)
-    report = {"format": fmt, "title": state["draft"].get("title") or "Informe",
-              "markdown": state["draft"].get("answer") or "", "figures": state["draft"].get("figures") or [],
+    draft = state["draft"]
+    period = _period(state["plan"])
+    skill_name = None
+    if state.get("skill"):
+        try:
+            skill_name = skills.get(access, state["skill"], state["model"], _session_off(config)).name
+        except skills.SkillError:
+            skill_name = state["skill"]
+    report = {"format": fmt, "title": draft.get("title") or "Informe",
+              "markdown": draft.get("answer") or "", "figures": draft.get("figures") or [],
+              "tables": (draft.get("tables") or [])[:MAX_FILE_TABLES],
+              "charts": (draft.get("charts") or [])[:MAX_FILE_CHARTS],
               "sources": _sources(state, run_results), "result_ids": list(run_results),
-              "skill": state.get("skill") or None}
+              "skill": state.get("skill") or None, "skill_name": skill_name,
+              "requested_by": claims.get("name") or "", "period": period,
+              "unverified": state.get("problems") or [], "data_class": state["data_class"]}
     file = await report_render.render(access, report)
     if file is None:
-        return {"file": None, "notes": [*(state.get("notes") or []), NO_FILE.format(fmt=fmt)]}
-    return {"file": file}
+        return {"file": None, "notes": [*notes, NO_FILE.format(fmt=fmt)]}
+    notes += [n for n in file.pop("notes", None) or [] if n not in notes]
+    until = str(file.get("expires_at") or "")[:10]
+    notes.append(FILE_READY.format(filename=file.get("filename"), until=until))
+    return {"file": file, "notes": notes}
 
 
 def _sources_markdown(sources: list[dict]) -> str:
@@ -588,7 +659,11 @@ async def answer(state: ReportState, config: RunnableConfig = None):
     text += _sources_markdown(sources)
     report = {"answer": text, "title": draft.get("title"), "sources": sources,
               "figures": draft.get("figures") or [], "unverified": problems, "file": state.get("file"),
-              "skill": state.get("skill") or None, "format": state["plan"].get("format") or None}
+              "skill": state.get("skill") or None, "format": state["plan"].get("format") or None,
+              # What the answer used: a reconnect to this conversation needs them again (conversations)
+              "model": state["model"],
+              "capabilities": sorted({r.capability_key for r in run_results.values()}
+                                     | ({state["skill"]} if state.get("skill") else set()))}
     history_class = _higher(state.get("history_data_class") or "internal", state["data_class"])
     return {"report": report, "messages": [AIMessage(content=text)], "history_data_class": history_class}
 

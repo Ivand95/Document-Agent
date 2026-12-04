@@ -65,10 +65,16 @@ describe("testSummary", () => {
 });
 
 describe("canReview", () => {
-  it("lets another admin review, never the uploader", () => {
-    expect(canReview(version({}), "u2")).toBeNull();
-    expect(canReview(version({}), "u1")).toBe("Otro administrador de herramientas debe revisar esta versión.");
-    expect(canReview(version({ uploaded_by_user: null }), "u2")).toBe("Otro administrador de herramientas debe revisar esta versión.");
+  const OTHER = "Otro administrador de herramientas debe revisar esta versión.";
+  it("lets another admin review, not the uploader", () => {
+    expect(canReview(version({}), "u2", false)).toEqual({ blocked: null, self: false });
+    expect(canReview(version({}), "u1", false)).toEqual({ blocked: OTHER, self: false });
+    expect(canReview(version({ uploaded_by_user: null }), "u2", false)).toEqual({ blocked: OTHER, self: false });
+  });
+  it("lets a super admin try to review their own upload (the backend decides)", () => {
+    expect(canReview(version({}), "u1", true)).toEqual({ blocked: null, self: true });
+    expect(canReview(version({}), "u2", true)).toEqual({ blocked: null, self: false });
+    expect(canReview(version({ uploaded_by_user: null }), "u1", true)).toEqual({ blocked: OTHER, self: false });
   });
 });
 

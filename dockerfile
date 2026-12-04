@@ -22,9 +22,8 @@ COPY pyproject.toml uv.lock ./
 
 RUN uv sync --no-dev
 
-# Bake Docling models into image: no HF/modelscope downloads at every container start
-ENV DOCLING_ARTIFACTS_PATH=/opt/docling-models
-RUN uv run docling-tools models download layout tableformer rapidocr -o /opt/docling-models
+# Report charts: build matplotlib's font cache now, not on the first report (it takes ~30 s)
+RUN uv run --no-sync python -c "import matplotlib.font_manager"
 
 COPY app/ ./app/
 COPY jobs/ ./jobs/

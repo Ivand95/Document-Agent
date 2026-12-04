@@ -86,12 +86,39 @@ role or user).
    says which ones the answer used), or `"attachments"` in the body of `POST /chat`.
 3. `GET /chat/attachments` lists the user's files and the limits; `DELETE /chat/attachments/{id}` removes one.
 
-Files live only in the API's memory, for their owner: never on disk or in the database, gone after
-`CHAT_ATTACHMENT_TTL_MINUTES` without use, when the conversation closes, or on a restart (so the API must
-run as one process, as the conversations already require). Long files are cut into pieces and the ones most
+An upload not yet used in a conversation lives only in the API's memory, for its owner, and is gone after
+`CHAT_ATTACHMENT_TTL_MINUTES` without use or on a restart. Once a conversation uses it, it is also kept,
+encrypted, with the conversation in the private Storage bucket (see Chat conversations) until the
+conversation is deleted; removing it with `DELETE /chat/attachments/{id}` takes it out of its conversations
+too. Long files are cut into pieces and the ones most
 relevant to each question are sent (about 12k tokens). Their text is untrusted data: pieces with
 instructions aimed at the model are removed at upload (`removed_sections`), and file names and content are
 never logged.
+
+## Chat conversations
+
+Each user can keep several conversations per agent (documents, calls, reports) and go back to them.
+
+- A conversation is saved after its first answer, then after every answer: its title and state (the
+  questions and answers the agent remembers) encrypted with `CAPABILITY_SECRET_KEY` in the `conversations`
+  table (migration 0016), and its attachments, encrypted, in the private Storage bucket `chat-files`
+  (`CHAT_FILES_BUCKET`; migration 0016 creates `chat-files`, another name must be created by hand, private).
+  Without `CAPABILITY_SECRET_KEY` nothing is saved and conversations end with their socket, as before.
+- At most `CHAT_MAX_CONVERSATIONS_PER_AGENT` (default 3) saved conversations per agent: a new one is refused
+  (`code: conversation_limit`, with the list) until the user deletes one or one expires.
+- With no question for `CHAT_CONVERSATION_SLEEP_MINUTES` (default 30) a conversation sleeps: it leaves memory
+  and is loaded again by its next question or reconnect. It is deleted, with its attachments,
+  `CHAT_CONVERSATION_DELETE_HOURS` (default 48) after its last question or reconnect.
+- `GET /chat/conversations?agent=documents` lists them (title, dates, `delete_at`, messages, attachments,
+  awake or sleeping; never the content); `DELETE /chat/conversations/{id}` deletes one. To reconnect, add
+  `"conversation_id"` to the socket's auth frame; `ready` then carries the `history`, the conversation's
+  `attachments` and `warnings`. One socket per conversation: opening it elsewhere closes the old one.
+- A reconnect is refused (`code: conversation_unavailable`) when the user can no longer use a model,
+  capability or feature the conversation used (e.g. a revoked tool, a disabled model, attachments turned
+  off). A capability at a newer version, or a changed chat model, only adds a warning.
+- Awake conversations are per API process; their saved state is shared through the database. When rotating
+  `CAPABILITY_SECRET_KEY`, keep the old key listed for `CHAT_CONVERSATION_DELETE_HOURS` (conversations are not
+  re-encrypted by `rotate-secrets`).
 
 ## Capabilities (tools, MCP servers, CLIs)
 
@@ -203,6 +230,9 @@ test's `llm_responses`). A version becomes active only when another tool admin a
 is a new version, and `POST /admin/code-tools/{id}/rollback` returns to an earlier approved one. At run time
 `ctx.llm` goes back through the app's model gateway with a short-lived per-run token. The runner's
 libraries are `tool_runner/requirements.txt` (empty: standard library only, until the list is agreed).
+For testing, `ALLOW_SUPER_ADMIN_SELF_APPROVAL=true` lets a `super_admin` approve or reject their own
+upload (migration 0015: the version is marked `self_approved`, also in the audit log). The API refuses to
+start in production with it on.
 
 ### Prompt tools
 
@@ -254,8 +284,47 @@ under a `result_id`; the model sees a preview. While it works the socket sends
 
 Limits per role, in the constraints of the `use` permission on the agent: `reports_per_hour` (default 30,
 counted per API process) and `max_tool_calls` (default 12, at most 40). Rows are limited per tool
-(`max_rows` on the capability permission). Files (xlsx, pdf...) come with WP11: until a renderer is
-registered in `agents/reports/render.py`, reports are answered in the chat.
+(`max_rows` on the capability permission).
+
+### Report files
+
+A user can ask for the report as a file: `md`, `csv`, `xlsx`, `pdf`, `html` or `pptx` ("en Excel", "como
+presentación"...). The plan picks the format; the answer then carries
+`file: {file_id, filename, format, extension, size_bytes, url, expires_at}` and says so in its text.
+
+- **Numbers come from the tools, not the model.** The model writes the text and key figures, and says
+  where each table is (`result_id` + a path in the tool output, e.g. `accounts[].campaigns`, plus the
+  columns and their Spanish labels) and how to chart it (bar, line or pie over a table's columns). The rows
+  are read from the whole tool outputs (`reports/tables.py`). A table or chart that can't be built is
+  left out and noted in the file and the chat.
+- **Every file has** the title, who asked, when, the period, the key figures, the text, the tables,
+  anything unverified, notes, and the sources (tool, operation, period, filters).
+- **Formats:**
+  - `md`: Markdown.
+  - `csv`: UTF-8 with BOM, one table; several tables come as a zip.
+  - `xlsx`: typed cells, frozen and filtered headers, native charts, and a "Fuentes" sheet.
+  - `pdf`: reportlab. It needs no system libraries; the text uses the DejaVu fonts shipped with matplotlib.
+  - `html`: one self-contained page. Everything is escaped, there is no script, and its CSP blocks
+    loading anything.
+  - `pptx`: 16:9 slides with native, editable charts and tables.
+- **Long tables are cut in some formats, with a note:** md, pdf, html and pptx show their first rows (pptx
+  also only the first 8 columns, pdf the first 10). xlsx and csv hold the whole table, up to 10,000 rows.
+- **Branding:** `REPORT_BRAND_NAME` (default "Cooperativa Barcelona") and `REPORT_BRAND_COLOR` (a
+  `#RRGGBB` color). No logo yet (Q10).
+- **Storage:** the file is encrypted with `CAPABILITY_SECRET_KEY` in the private bucket `reports`
+  (`REPORTS_BUCKET`, created by migration 0017), at `<user_id>/<id>`. Titles are encrypted too.
+  - Files are deleted after `REPORT_RETENTION_DAYS` (default 30).
+  - A file over `REPORT_MAX_FILE_MB` (default 25) is not kept: the report stays in the chat.
+  - Without `CAPABILITY_SECRET_KEY`, no files are made and reports are answered in the chat.
+- **API:** files are downloaded only through the API, never from a bucket URL.
+  - `GET /reports`: the user's reports.
+  - `GET /reports/{id}/download`: the file, as an attachment with `nosniff` and a sandbox CSP. Send the
+    `Authorization` header (fetch it into a blob).
+  - `DELETE /reports/{id}`: deletes the report.
+  - These need `use` on the reports agent; a user only sees their own reports.
+  - Admins of the new `reports` admin area (role `admin`) can list a user's reports with
+    `GET /admin/reports?user_id=` and download any of them. Each such download is audited
+    (`report.download`).
 
 ## Running Agent in the console:
 

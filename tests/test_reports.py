@@ -253,7 +253,7 @@ class RenderTest(ReportCase):
         self.script = [plan_reply(fmt="xlsx"), response(None, tool_calls=[tool_call()]), response("Listo"), draft()]
         report = self.run_report()
         self.assertIsNone(report["file"])
-        self.assertIn("generación de archivos (xlsx) aún no está disponible", report["answer"])
+        self.assertIn("No pude generar el archivo xlsx", report["answer"])
 
     def test_renderer_gets_the_whole_outputs(self):
         seen = {}
@@ -325,26 +325,6 @@ class ReportSocketTest(ReportCase):
         self.assertEqual(answer["type"], "answer")
         self.assertEqual(answer["sources"][0]["capability_key"], "demo_ads")
         self.assertEqual((answer["unverified"], answer["file"]), ([], None))
-
-    def test_conversation_state_is_dropped_when_the_socket_closes(self):
-        storage = graph.app_reports_graph.checkpointer.storage
-        before = set(storage)
-        self.script = [plan_reply(intent="chat", reply="Hola"), plan_reply(intent="chat", reply="Claro")]
-        token = self.token(extra=[rule("agent", "reports")])
-
-        def ask(ws, message):
-            ws.send_text(json.dumps({"message": message}))
-            while json.loads(ws.receive_text())["type"] == "progress":
-                pass
-
-        with self.client.websocket_connect("/ws/chat/reports") as ws:
-            ws.send_text(json.dumps({"type": "auth", "token": token}))
-            ws.receive_text()
-            ask(ws, "Hola")
-            self.assertEqual(len(set(storage) - before), 1)  # kept while the conversation is open
-            ask(ws, "Y del mes pasado")
-            self.assertEqual(len(self.calls[-1]["messages"]), 4)  # the follow-up saw the first turn
-        self.assertEqual(set(storage) - before, set())
 
     def test_reports_per_hour(self):
         self.script = [plan_reply(intent="chat", reply="Hola")]

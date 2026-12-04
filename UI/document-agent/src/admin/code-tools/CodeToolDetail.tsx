@@ -1,9 +1,19 @@
 // src/admin/code-tools/CodeToolDetail.tsx
 import ArrowBack from "@mui/icons-material/ArrowBack";
-import { Button, CircularProgress, Tab, Tabs, Tooltip } from "@mui/material";
+import {
+  Button,
+  CircularProgress,
+  Tab,
+  Tabs,
+  Tooltip,
+  Typography,
+} from "@mui/material";
 import { useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router";
-import { rollbackCodeTool, type CodeToolVersion } from "../../utils/api/codeTools";
+import {
+  rollbackCodeTool,
+  type CodeToolVersion,
+} from "../../utils/api/codeTools";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useAdmin } from "../adminContext";
 import { visibleAreas } from "../areas";
@@ -20,6 +30,7 @@ import { UploadDialog } from "./UploadDialog";
 import { useCodeToolVersions } from "./useCodeTools";
 import "../components/components.css";
 import "./code-tools.css";
+import { Restore, Visibility } from "@mui/icons-material";
 
 type DetailTab = "versions" | "access" | "activity";
 
@@ -86,7 +97,8 @@ const CodeToolDetailPage = ({ id }: { id: string }) => {
     ...(open.includes("audit") ? (["activity"] as const) : []),
   ];
   const requested = searchParams.get("tab") as DetailTab | null;
-  const tab: DetailTab = requested && available.includes(requested) ? requested : "versions";
+  const tab: DetailTab =
+    requested && available.includes(requested) ? requested : "versions";
   const newestFirst = [...versions].sort((a, b) => b.version - a.version);
 
   const doRollback = async () => {
@@ -111,23 +123,40 @@ const CodeToolDetailPage = ({ id }: { id: string }) => {
     {
       key: "version",
       header: "Versión",
+      render: (row) => <Typography variant="body2">v{row.version}</Typography>,
+    },
+    {
+      key: "status",
+      header: "Estado",
       render: (row) => (
         <span className="admin-ct-head">
-          v{row.version}
-          {row.version === active && <StatusBadge tone="ok">Activa</StatusBadge>}
+          {row.version === active && (
+            <StatusBadge tone="ok">Activa</StatusBadge>
+          )}
+          <StatusBadge tone={STATUS[row.status].tone}>
+            {STATUS[row.status].label}
+          </StatusBadge>
         </span>
       ),
     },
-    { key: "status", header: "Estado", render: (row) => <StatusBadge tone={STATUS[row.status].tone}>{STATUS[row.status].label}</StatusBadge> },
-    { key: "uploaded", header: "Subida", render: (row) => `${row.uploaded_by} · ${formatDateTime(row.uploaded_at)}` },
+    {
+      key: "uploaded",
+      header: "Subida",
+      render: (row) =>
+        `${row.uploaded_by} · ${formatDateTime(row.uploaded_at)}`,
+    },
     {
       key: "reviewed",
       header: "Revisada",
       render: (row) =>
         row.reviewed_by ? (
-          <Tooltip title={row.review_note ?? ""} disableHoverListener={!row.review_note}>
+          <Tooltip
+            title={row.review_note ?? ""}
+            disableHoverListener={!row.review_note}
+          >
             <span tabIndex={row.review_note ? 0 : undefined}>
               {row.reviewed_by} · {formatDateTime(row.reviewed_at)}
+              {row.self_approved ? " (autorrevisión)" : ""}
               {row.review_note ? " 💬" : ""}
             </span>
           </Tooltip>
@@ -149,15 +178,26 @@ const CodeToolDetailPage = ({ id }: { id: string }) => {
       className: "admin-col-actions",
       render: (row) => (
         <span className="admin-row-actions">
-          <Link to={`/admin/code-tools/${tool.id}/versions/${row.id}`} className="admin-link">
-            Revisar
+          <Link
+            to={`/admin/code-tools/${tool.id}/versions/${row.id}`}
+            className="admin-link"
+          >
+            <Tooltip title="Ver detalles de la versión" disableInteractive>
+              <Visibility />
+            </Tooltip>
           </Link>
           {versionActions(row, active).rollback && (
-            <Button size="small" disabled={busy} onClick={() => {
+            <Button
+              size="small"
+              disabled={busy}
+              onClick={() => {
                 setRollback(row);
                 setRollbackOpen(true);
-              }}>
-              Volver a esta
+              }}
+            >
+              <Tooltip title="Volver a esta versión" disableInteractive>
+                <Restore />
+              </Tooltip>
             </Button>
           )}
         </span>
@@ -173,12 +213,24 @@ const CodeToolDetailPage = ({ id }: { id: string }) => {
           <div className="admin-ct-head">
             <h2>{tool.name}</h2>
             <code>{tool.key}</code>
-            <StatusBadge tone={active ? "ok" : "muted"}>{active ? `Activa ${activeVersionLabel(tool)}` : activeVersionLabel(tool)}</StatusBadge>
-            <StatusBadge tone={tool.enabled ? "ok" : "muted"}>{tool.enabled ? "Activa" : "Inactiva"}</StatusBadge>
-            <StatusBadge tone="muted">Datos: {DATA_CLASS_LABELS[tool.data_class]}</StatusBadge>
+            <StatusBadge tone={active ? "ok" : "muted"}>
+              {active
+                ? `Activa ${activeVersionLabel(tool)}`
+                : activeVersionLabel(tool)}
+            </StatusBadge>
+            <StatusBadge tone={tool.enabled ? "ok" : "muted"}>
+              {tool.enabled ? "Activa" : "Inactiva"}
+            </StatusBadge>
+            <StatusBadge tone="muted">
+              Datos: {DATA_CLASS_LABELS[tool.data_class]}
+            </StatusBadge>
           </div>
           <div className="admin-row-actions">
-            <Button variant="contained" size="small" onClick={() => setDialog((d) => ({ open: true, key: d.key + 1 }))}>
+            <Button
+              variant="contained"
+              size="small"
+              onClick={() => setDialog((d) => ({ open: true, key: d.key + 1 }))}
+            >
               Subir nueva versión
             </Button>
           </div>
@@ -212,15 +264,23 @@ const CodeToolDetailPage = ({ id }: { id: string }) => {
         )}
         <Tabs
           value={tab}
-          onChange={(_, value: DetailTab) => setSearchParams(value === "versions" ? {} : { tab: value }, { replace: true })}
+          onChange={(_, value: DetailTab) =>
+            setSearchParams(value === "versions" ? {} : { tab: value }, {
+              replace: true,
+            })
+          }
           aria-label="Secciones de la herramienta"
           className="admin-tabs"
           variant="scrollable"
           allowScrollButtonsMobile
         >
           <Tab value="versions" label="Versiones" />
-          {available.includes("access") && <Tab value="access" label="Quién la puede usar" />}
-          {available.includes("activity") && <Tab value="activity" label="Actividad" />}
+          {available.includes("access") && (
+            <Tab value="access" label="Quién la puede usar" />
+          )}
+          {available.includes("activity") && (
+            <Tab value="activity" label="Actividad" />
+          )}
         </Tabs>
       </section>
       {tab === "versions" && (
@@ -237,8 +297,19 @@ const CodeToolDetailPage = ({ id }: { id: string }) => {
       {tab === "access" && (
         <section className="admin-card">
           <h2>Quién la puede usar</h2>
-          <p className="admin-muted">Si usa un modelo (ctx.llm), quien la use también necesita permiso de uso sobre ese modelo.</p>
-          <ResourceMatrix key={tool.key} resource={{ type: "capability", id: tool.key, action: "use", label: tool.name }} />
+          <p className="admin-muted">
+            Si usa un modelo (ctx.llm), quien la use también necesita permiso de
+            uso sobre ese modelo.
+          </p>
+          <ResourceMatrix
+            key={tool.key}
+            resource={{
+              type: "capability",
+              id: tool.key,
+              action: "use",
+              label: tool.name,
+            }}
+          />
         </section>
       )}
       {tab === "activity" && (

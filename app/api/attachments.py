@@ -87,8 +87,12 @@ def list_attachments(access: Access = Depends(require_attach)):
 
 @router.delete("/{attachment_id}", status_code=204)
 def delete_attachment(attachment_id: str, access: Access = Depends(get_access)):
-    # No feature check: a user whose permission was removed can still delete what they uploaded
-    if not store.delete(access.user_id, attachment_id):
+    # No feature check: a user whose permission was removed can still delete what they uploaded.
+    # It also leaves the conversations that used it (and their kept copies).
+    from conversations import manager as conversations
+
+    in_memory = store.delete(access.user_id, attachment_id)
+    if not conversations.remove_attachment(access.user_id, attachment_id) and not in_memory:
         raise HTTPException(status_code=404, detail="Archivo no encontrado.")
     return Response(status_code=204)
 

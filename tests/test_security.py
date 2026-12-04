@@ -66,9 +66,17 @@ class SettingsTest(EnvTestCase):
 
     def test_valid_production_settings_pass(self):
         self.env(APP_ENV="production", JWT_SECRET_KEY=STRONG_SECRET, FRONTEND_URL=f"{FRONT}/, https://b.example.com")
-        self.unset("CAPABILITY_SECRET_KEY")  # whatever the machine's .env holds; its checks are tested apart
+        self.unset("CAPABILITY_SECRET_KEY", "ALLOW_SUPER_ADMIN_SELF_APPROVAL")  # whatever the machine's .env holds
         security.validate_settings()
         self.assertEqual(security.frontend_origins(), [FRONT, "https://b.example.com"])
+
+    def test_self_approval_is_refused_in_production(self):
+        self.env(APP_ENV="production", JWT_SECRET_KEY=STRONG_SECRET, FRONTEND_URL=FRONT,
+                 ALLOW_SUPER_ADMIN_SELF_APPROVAL="true")
+        self.unset("CAPABILITY_SECRET_KEY")
+        with self.assertRaises(RuntimeError) as e:
+            security.validate_settings()
+        self.assertIn("ALLOW_SUPER_ADMIN_SELF_APPROVAL", str(e.exception))
 
     def test_development_does_not_require_anything(self):
         self.env(APP_ENV="development")
@@ -340,7 +348,7 @@ class WebSocketSecurityTest(EnvTestCase):
     def test_successful_auth_frame_gets_ready(self):
         with self.client.websocket_connect("/ws/chat") as ws:
             ws.send_json({"type": "auth", "token": security.create_access_token(self.claims)})
-            self.assertEqual(ws.receive_json(), {"type": "ready"})
+            self.assertEqual(ws.receive_json()["type"], "ready")
             ws.send_json({"message": "hola"})
             self.assertEqual(ws.receive_json()["type"], "answer")
 
@@ -372,7 +380,7 @@ class WebSocketSecurityTest(EnvTestCase):
             ws.send_json({"type": "auth", "token": security.create_access_token(self.claims)})
             security.revoke_token(security.decode_token(token))
             ws.send_json({"message": "hola"})
-            self.assertEqual(ws.receive_json(), {"type": "ready"})
+            self.assertEqual(ws.receive_json()["type"], "ready")
             self.assertEqual(ws.receive_json()["type"], "answer")
         self.assertEqual(len(self.graph.calls), 1)
 

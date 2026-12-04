@@ -42,7 +42,7 @@
 .admin-col-actions {
   width: 1%;
   white-space: nowrap;
-  text-align: right !important;
+  text-align: right;
 }
 
 .admin-pagination {
@@ -140,8 +140,8 @@
 /* ---- Shared detail header ---- */
 .admin-row-actions {
   display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  align-items: baseline;
+  gap: 10px;
 }
 
 .admin-back-link {

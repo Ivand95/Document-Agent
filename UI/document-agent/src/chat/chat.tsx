@@ -21,6 +21,8 @@ import {
   wsAuthFrame,
   logoutSession,
 } from "../utils/axios";
+import type { SavedConversation } from "../utils/api/conversations";
+import { ConversationLimit } from "./ConversationLimit";
 import { socketClosedNotice, WS_STATUS_LABELS, type WsStatus } from "./socketStatus";
 import "./style.css";
 
@@ -529,6 +531,10 @@ export const Chat = (props: {
   const wsRef = useRef<WebSocket | null>(null);
   const tokenRef = useRef(props.userInfo.access_token);
   const [agentId, setAgentId] = useState<AgentId>("document");
+  // The server refused a new conversation: the user's saved ones, to delete one (null: not refused)
+  const [limit, setLimit] = useState<SavedConversation[] | null>(null);
+  // Bumped to open a new connection (after deleting a conversation)
+  const [connection, setConnection] = useState(0);
   const { permissions } = useMyPermissions(props.userInfo.access_token);
   // Only the agents RBAC allows (the documents agent until permissions load); the server checks again
   const agents = useMemo(
@@ -542,6 +548,7 @@ export const Chat = (props: {
     setMessages([]);
     setThinking(false);
     setWsStatus("connecting");
+    setLimit(null);
     setAgentId("document");
   }
 
@@ -594,6 +601,10 @@ export const Chat = (props: {
         setWsStatus("online");
         return;
       }
+      if (data.type === "error" && data.code === "conversation_limit") {
+        setLimit(Array.isArray(data.conversations) ? data.conversations : []);
+        return;
+      }
       if (data.type === "answer" || data.type === "error") {
         addAssistantMessage(data.type === "error" ? errorContent(String(data.content)) : data.content);
         setThinking(false);
@@ -613,7 +624,7 @@ export const Chat = (props: {
       }
       if (wsRef.current === ws) wsRef.current = null;
     };
-  }, [agentId]);
+  }, [agentId, connection]);
 
   // A renewed token reaches the open connection without reconnecting (that would reset the conversation)
   useEffect(() => {
@@ -642,6 +653,7 @@ export const Chat = (props: {
     setThinking(false);
     setWsStatus("connecting");
     setShowScrollDown(false);
+    setLimit(null);
     setAgentId(next);
   };
 
@@ -731,7 +743,17 @@ export const Chat = (props: {
           className="chat-messages"
           onScroll={handleMessagesScroll}
         >
-          {messages.length === 0 ? (
+          {limit ? (
+            <ConversationLimit
+              token={props.userInfo.access_token}
+              conversations={limit}
+              onDeleted={() => {
+                setLimit(null);
+                setWsStatus("connecting");
+                setConnection((n) => n + 1);
+              }}
+            />
+          ) : messages.length === 0 ? (
             <WelcomeScreen agent={currentAgent} onSuggestion={setInput} />
           ) : (
             <>

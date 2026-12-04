@@ -40,7 +40,7 @@ KIND = "code_tool"
 OPERATION = "run"
 TABLE = "code_tool_versions"
 LIST_FIELDS = ("id,capability_id,version,manifest,sha256,status,report,uploaded_by_user,uploaded_by,uploaded_at,"
-               "reviewed_by_user,reviewed_by,reviewed_at,review_note")
+               "reviewed_by_user,reviewed_by,reviewed_at,review_note,self_approved")
 CALLBACK_ENV = "CODE_TOOLS_CALLBACK_URL"
 TOOL_ERROR = "La herramienta de código falló."
 
@@ -171,17 +171,34 @@ def _output_problem(manifest: dict, output) -> str | None:
     return None
 
 
-def _review(version: dict, reviewer_id: str | None) -> None:
-    if reviewer_id is None or version.get("uploaded_by_user") is None or str(reviewer_id) == str(version["uploaded_by_user"]):
+SELF_APPROVAL_ENV = "ALLOW_SUPER_ADMIN_SELF_APPROVAL"
+
+
+def self_approval_enabled() -> bool:
+    """For testing: lets a super_admin review their own uploads (refused in production by validate_settings)."""
+    return os.getenv(SELF_APPROVAL_ENV, "false").strip().lower() == "true"
+
+
+def _review(version: dict, reviewer_id: str | None, super_admin: bool = False) -> bool:
+    """Whether this is a self-review (allowed only to a super_admin with ALLOW_SUPER_ADMIN_SELF_APPROVAL=true).
+    Raises NotAllowed when the reviewer may not review this version."""
+    if reviewer_id is None or version.get("uploaded_by_user") is None:
         raise NotAllowed("Otro administrador de herramientas debe revisar esta versión.", status=403)
+    if str(reviewer_id) != str(version["uploaded_by_user"]):
+        return False
+    if super_admin and self_approval_enabled():
+        return True
+    raise NotAllowed("Otro administrador de herramientas debe revisar esta versión.", status=403)
 
 
-def approve(version_id, reviewer_id: str | None, by: str, note: str | None = None) -> dict:
-    """Approves a validated version and makes it the active one."""
+def approve(version_id, reviewer_id: str | None, by: str, note: str | None = None,
+            super_admin: bool = False) -> dict:
+    """Approves a validated version and makes it the active one. super_admin: the reviewer holds the
+    super_admin role (they may approve their own upload when self-approval is enabled)."""
     version = get_version(version_id)
     if version is None:
         raise NotAllowed("Versión no encontrada.", status=404)
-    _review(version, reviewer_id)
+    self_review = _review(version, reviewer_id, super_admin)
     if version["status"] != "validated":
         raise NotAllowed("Solo se aprueba una versión validada (pruebas superadas).")
     try:
@@ -189,19 +206,22 @@ def approve(version_id, reviewer_id: str | None, by: str, note: str | None = Non
     except ValueError as e:
         raise NotAllowed(str(e)) from None
     _update_version(version_id, {"status": "approved", "reviewed_by_user": reviewer_id, "reviewed_by": by,
-                                 "reviewed_at": _now(), "review_note": note})
+                                 "reviewed_at": _now(), "review_note": note, "self_approved": self_review})
+    if self_review:
+        log.warning("Code tool version %s approved by its own uploader (self-approval enabled)", version_id)
     return activate(version, by)
 
 
-def reject(version_id, reviewer_id: str | None, by: str, note: str | None = None) -> dict:
+def reject(version_id, reviewer_id: str | None, by: str, note: str | None = None,
+           super_admin: bool = False) -> dict:
     version = get_version(version_id)
     if version is None:
         raise NotAllowed("Versión no encontrada.", status=404)
-    _review(version, reviewer_id)
+    self_review = _review(version, reviewer_id, super_admin)
     if version["status"] in ("approved", "rejected"):
         raise NotAllowed("Esta versión ya fue revisada.")
     return _update_version(version_id, {"status": "rejected", "reviewed_by_user": reviewer_id, "reviewed_by": by,
-                                        "reviewed_at": _now(), "review_note": note})
+                                        "reviewed_at": _now(), "review_note": note, "self_approved": self_review})
 
 
 def activate(version: dict, by: str) -> dict:

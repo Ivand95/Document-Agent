@@ -41,7 +41,8 @@ APP_TABLES = (
     "roles", "user_roles", "role_mappings", "permissions", "audit_log",
     "capabilities", "capability_operations", "connections",
     "llm_providers", "llm_models", "llm_usage",
-    "user_admin_departments", "code_tool_versions", "skill_versions",
+    "user_admin_departments", "code_tool_versions", "skill_versions", "conversations",
+    "reports",
 )
 
 

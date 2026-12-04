@@ -6,7 +6,7 @@ import type { UsageRow } from "../../utils/api/models";
 import { DataTable, type Column } from "../components/DataTable";
 import { USAGE_GROUPS, formatCost, formatTokens, providerLabel, shortId, usageGroup } from "./modelLabels";
 import { monthLabel, monthOptions, parseUsageSearch, toUsageParams, usageTotals, type UsageSearch } from "./usageSearch";
-import { useUsage } from "./useModels";
+import { useModelRefs, useUsage } from "./useModels";
 import "./models.css";
 
 /** Spec §6 */
@@ -22,6 +22,10 @@ export const UsagePage = () => {
   const report = shown && shown.group_by === search.groupBy ? shown : null;
   const rows = report?.rows ?? null;
   const totals = rows ? usageTotals(rows) : null;
+  // Usage names models by ref; only allowlisted ones have a detail page to link to
+  const modelRefs = useModelRefs(
+    search.groupBy === "model" && rows ? rows.flatMap((row) => (row.model ? [row.model] : [])) : [],
+  );
 
   const update = (patch: Partial<UsageSearch>) =>
     setSearchParams(toUsageParams({ ...search, ...patch }), { replace: true });
@@ -30,8 +34,18 @@ export const UsagePage = () => {
     const value = row[search.groupBy] ?? null;
     if (value === null) return <span className="admin-muted">{group.empty}</span>;
     if (search.groupBy === "model") {
+      const id = modelRefs.data?.[value];
+      if (id === null) {
+        return (
+          <div className="admin-model-name" title="Llamada directa de un agente: este modelo no está en la lista permitida.">
+            <code className="admin-model-ref">{value}</code>
+            <small className="admin-muted">Fuera de la lista permitida</small>
+          </div>
+        );
+      }
+      // While the refs resolve (or if that failed), link by ref: the detail page looks it up itself
       return (
-        <Link to={`/admin/models/${encodeURIComponent(value)}`} className="admin-link">
+        <Link to={`/admin/models/${encodeURIComponent(id ?? value)}`} className="admin-link">
           {value}
         </Link>
       );
