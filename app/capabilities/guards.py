@@ -21,6 +21,8 @@ GUARDS: dict[str, Guard] = {}
 CLASSIFIERS: dict[str, Callable[[str], bool]] = {}
 # Guards shipped with the app, imported the first time they are named
 BUILTIN = {"meta_ads": "integrations.meta.mcp_guard", "gohighlevel": "integrations.ghl.mcp_guard"}
+# Names shown in the admin panel (a guard without one is shown by its id)
+LABELS = {"meta_ads": "Meta Ads", "gohighlevel": "GoHighLevel"}
 
 
 def register(name: str, guard: Guard, classify: Callable[[str], bool] | None = None) -> None:
@@ -35,6 +37,22 @@ def _load(name: str) -> None:
             importlib.import_module(BUILTIN[name])
         except Exception:
             log.exception("Could not load guard %s", name)
+
+
+def list_guards() -> list[dict]:
+    """Every guard a capability may name: the ones shipped with the app and any other registered. `loaded`
+    is false for a shipped guard whose module failed to import (naming it would refuse every call)."""
+    for name in BUILTIN:
+        _load(name)
+    return [{"id": name, "label": LABELS.get(name, name), "loaded": name in GUARDS,
+             "classifies_tools": name in CLASSIFIERS}
+            for name in sorted(set(BUILTIN) | set(GUARDS))]
+
+
+def known(name: str) -> bool:
+    """Whether a capability may name this guard (it is registered, loading it if it ships with the app)."""
+    _load(name)
+    return name in GUARDS
 
 
 def classify(name: str | None, tool: str) -> bool:

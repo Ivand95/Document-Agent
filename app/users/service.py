@@ -136,6 +136,16 @@ def list_users(status: str | None = None, limit: int = 100, offset: int = 0) -> 
     return search_users(status, None, None, limit, offset)[0]
 
 
+def names(user_ids) -> dict[str, dict]:
+    """{user_id: {"name", "email"}} of the users that exist (unknown or invalid ids are left out)."""
+    ids = sorted({str(i) for i in user_ids if _valid_id(i)})
+    found = {}
+    for start in range(0, len(ids), 200):  # keeps each URL short
+        rows = _db().table(USERS_TABLE).select("id,name,email").in_("id", ids[start:start + 200]).execute().data
+        found.update({str(r["id"]): {"name": r.get("name"), "email": r.get("email")} for r in rows})
+    return found
+
+
 def get_profile(user_id) -> dict | None:
     if not _valid_id(user_id):
         return None

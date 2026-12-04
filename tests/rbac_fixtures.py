@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "app"))
 from capabilities import registry  # noqa: E402
 from providers import registry as model_registry  # noqa: E402
 from providers import usage as model_usage  # noqa: E402
+from providers import agent_models  # noqa: E402
 from core import security  # noqa: E402
 from rbac import service  # noqa: E402
 from users import service as users_service  # noqa: E402
@@ -220,7 +221,7 @@ class FakeRBAC:
         patchers = [mock.patch.object(service, n, getattr(self, n)) for n in ("load_policy", "load_subject")]
         patchers.append(mock.patch.object(audit, "record", self.record))
         for module in (registry, model_registry, model_usage, users_service, service, code_tools_service,
-                       skills_service, conversation_service, report_service):
+                       skills_service, conversation_service, report_service, agent_models):
             patchers.append(mock.patch.object(module, "_db", self.db))
         self.bucket = FakeBucket()
         patchers.append(mock.patch.object(conversation_files, "_bucket", lambda: self.bucket))
@@ -232,6 +233,8 @@ class FakeRBAC:
         service.invalidate()
         registry.invalidate()
         model_registry.invalidate()
+        agent_models.invalidate()
+        testcase.addCleanup(agent_models.invalidate)
         testcase.addCleanup(service.invalidate)
         testcase.addCleanup(registry.invalidate)
         testcase.addCleanup(model_registry.invalidate)

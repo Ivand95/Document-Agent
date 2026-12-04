@@ -4,8 +4,9 @@ The zip holds tool.yaml (the manifest) and handler.py (`def run(args, ctx)`), pl
 refused on: size (MAX_ZIP_BYTES compressed, MAX_TOTAL_BYTES uncompressed), file count, names that leave
 the package (absolute, "..", backslashes), links, file types other than text (MAX allowed extensions),
 undecodable text, a manifest that doesn't validate, Python that doesn't parse, or no `run` in handler.py.
-Static checks (imports and calls worth a look) are only warnings for the reviewer: the sandbox is the
-security boundary, not this list.
+Static checks (risky imports and calls: os, subprocess, eval, dunder attributes...) are warnings for the
+reviewer, and a version that has any can only be approved by a super_admin (risky_notes; service.approve).
+The sandbox stays the security boundary: this list raises who must look, it doesn't make code safe.
 """
 import ast
 import hashlib
@@ -161,6 +162,19 @@ def _review(name: str, tree: ast.AST) -> list[str]:
             notes.append(f"{name}:{node.lineno}: llama a {node.func.id}()")
         elif isinstance(node, ast.Attribute) and node.attr.startswith("__") and node.attr.endswith("__"):
             notes.append(f"{name}:{node.lineno}: usa {node.attr}")
+    return notes
+
+
+def risky_notes(files: dict[str, str]) -> list[str]:
+    """The risky imports and calls of the package's Python files (unparsable files are skipped: an upload
+    with one is refused anyway). Worked out from the stored files, which never change after upload."""
+    notes = []
+    for name, text in sorted(files.items()):
+        if name.endswith(".py"):
+            try:
+                notes += _review(name, ast.parse(text, filename=name))
+            except SyntaxError:
+                continue
     return notes
 
 

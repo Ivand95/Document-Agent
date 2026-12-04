@@ -49,7 +49,8 @@ DEFAULTS.update({
                               "updated_by": None},
     "llm_models": lambda: {
         "id": str(uuid.uuid4()), "name": "", "enabled": False, "available": True, "supports_tools": False,
-        "supports_json_schema": False, "context_length": None, "max_data_class": "internal",
+        "supports_json_schema": False, "supports_vision": False, "context_length": None,
+        "max_data_class": "internal",
         "routing": {"data_collection": "deny"}, "price_in": None, "price_out": None, "discovered_at": None,
         "created_at": _now(), "created_by": "system", "updated_at": None, "updated_by": None,
     },

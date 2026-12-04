@@ -4,6 +4,8 @@ Everything needs `admin` on the `capabilities` admin area. On top of that:
 - only a super_admin sets a data class below `sensitive`, or lowers a capability's data class (it decides
   which LLM models may read the output, WP4b);
 - only a super_admin marks an operation read-only on a capability whose risk is `write` or `financial`;
+- only a super_admin changes or removes an MCP's read-only guard (config.guard); adding one where there
+  was none only tightens and is open to any capabilities admin. A guard must be registered (GET /guards);
 - native tools come from code: they can't be created or deleted here, and their operations' schema,
   description and read-only flag can't be edited (only enabled and limits);
 - MCP and CLI capabilities are created here; skills, prompt tools and code tools have their own flows
@@ -24,7 +26,7 @@ from api.deps import get_access, require
 from capabilities import cli_runner  # noqa: F401  (registers the CLI executor and health check)
 from capabilities.code_tools import service as _code_tools  # noqa: F401  (registers the code tool executor)
 from capabilities.skills import service as _skills  # noqa: F401  (registers the skill config validator)
-from capabilities import health, native, prompt_tools, registry, secrets
+from capabilities import guards, health, native, prompt_tools, registry, secrets
 from capabilities.gateway import CapabilityError
 from capabilities.mcp import oauth
 from capabilities.mcp import runtime as mcp_runtime
@@ -89,6 +91,17 @@ def guard_data_class(actor: Access, new: str, current: str | None = None):
         raise HTTPException(status_code=403, detail=ONLY_SUPER_ADMIN)
 
 
+def check_guard(actor: Access, config: dict | None, current: dict | None = None):
+    """config.guard must name a registered guard; changing or removing one is super_admin-only."""
+    new = (config or {}).get("guard")
+    if new is not None and not guards.known(new):
+        raise HTTPException(status_code=422, detail=f"El guard {new!r} no existe. Consulta /admin/capabilities/guards.")
+    old = (current or {}).get("guard")
+    if old is not None and new != old and not actor.is_super_admin:
+        raise HTTPException(status_code=403, detail="Solo un super administrador puede cambiar o quitar el guard de "
+                                                    "solo lectura.")
+
+
 def with_details(capability: dict) -> dict:
     result = dict(capability)
     result["operations"] = registry.list_operations(capability["id"])
@@ -108,6 +121,15 @@ def catalog_endpoint(_claims: dict = Depends(require_capabilities_admin)):
         "data_classes": list(DATA_CLASSES), "auth_types": list(AUTH_TYPES),
         "secrets_configured": secrets.configured(),
     }
+
+
+@router.get("/guards")
+def guards_endpoint(_claims: dict = Depends(require_capabilities_admin)):
+    """The read-only guards an MCP may name in config.guard (capabilities/guards.py). A guard checks the
+    arguments of every call from the moment it is set; it also lets discovery mark the tools it recognises
+    as read-only (classifies_tools), which only affects tools discovered after that. Changing or removing
+    a capability's guard is super_admin-only."""
+    return {"guards": guards.list_guards()}
 
 
 @router.post("/sync-native")
@@ -146,6 +168,7 @@ def create_endpoint(
 ):
     """New capabilities start disabled, with no operations (MCP: discovered in WP5; CLI: added by hand)."""
     guard_data_class(actor, request.data_class)
+    check_guard(actor, request.config)
     try:
         capability = registry.create_capability(
             request.key, request.kind, request.name, request.description, request.risk, request.data_class,
@@ -175,6 +198,8 @@ def update_endpoint(
         raise HTTPException(status_code=400, detail=OWN_EDITOR)
     if "data_class" in changes:
         guard_data_class(actor, changes["data_class"], capability["data_class"])
+    if "config" in changes:
+        check_guard(actor, changes["config"], capability.get("config"))
     if changes.get("enabled") and capability["kind"] == "code_tool" \
             and not (capability.get("config") or {}).get("active_version_id"):
         raise HTTPException(status_code=409, detail="La herramienta no tiene una versión aprobada.")

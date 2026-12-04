@@ -40,6 +40,13 @@ async def read_body(request: Request) -> bytes:
     return data
 
 
+def tool_key(capability_id) -> str:
+    """What the audit log records for every code tool action: the tool's key (as upload and approve do), so
+    its activity is found by one id."""
+    capability = registry.get_capability(capability_id)
+    return capability["key"] if capability else str(capability_id)
+
+
 def tool_or_404(capability_id) -> dict:
     capability = registry.get_capability(capability_id)
     if capability is None or capability["kind"] != service.KIND:
@@ -104,7 +111,7 @@ async def retest_endpoint(version_id: uuid.UUID, claims: dict = Depends(require_
     if version["status"] != "pending":
         raise HTTPException(status_code=409, detail="Solo se prueban de nuevo las versiones pendientes.")
     tested = await service.run_tests(version_id)
-    audit.record(claims, "code_tool.test", "capability", str(version["capability_id"]),
+    audit.record(claims, "code_tool.test", "capability", tool_key(version["capability_id"]),
                  details={"version": version["version"], "status": tested["status"]})
     return tested
 
@@ -138,7 +145,7 @@ def reject_endpoint(version_id: uuid.UUID, request: Review, claims: dict = Depen
                                  super_admin=actor.is_super_admin)
     except service.NotAllowed as e:
         not_allowed(e)
-    audit.record(claims, "code_tool.reject", "capability", str(version["capability_id"]),
+    audit.record(claims, "code_tool.reject", "capability", tool_key(version["capability_id"]),
                  details={"version": version["version"], **({"self_approved": True} if version.get("self_approved") else {})})
     return {k: v for k, v in version.items() if k != "files"}
 

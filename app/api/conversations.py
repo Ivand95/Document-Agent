@@ -12,7 +12,7 @@ router = APIRouter(prefix="/chat/conversations")
 
 
 @router.get("")
-def list_conversations(agent: str | None = Query(None, pattern="^(documents|audio|reports)$"),
+def list_conversations(agent: str | None = Query(None, pattern="^(documents|audio|reports|assistant)$"),
                        access: Access = Depends(get_access)):
     """The user's conversations (newest first): title, dates (delete_at: when it is deleted if not used),
     number of messages and attachments, and whether it is awake. Never the content."""

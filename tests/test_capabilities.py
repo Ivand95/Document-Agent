@@ -426,6 +426,36 @@ class AdminApiTest(RegistryCase):
         self.assertEqual(self.rbac.audit[-1][:3], ("access.denied", "admin_area", "capabilities"))
         self.assertEqual(self.client.get("/admin/capabilities", headers=self.admin).status_code, 200)
 
+    def test_guards_list(self):
+        self.assertEqual(self.client.get("/admin/capabilities/guards", headers=self.rbac.headers("Marketing")).status_code,
+                         403)
+        r = self.client.get("/admin/capabilities/guards", headers=self.admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        guards = {g["id"]: g for g in r.json()["guards"]}
+        self.assertEqual(guards["meta_ads"], {"id": "meta_ads", "label": "Meta Ads", "loaded": True,
+                                              "classifies_tools": True})
+        self.assertEqual(guards["gohighlevel"]["label"], "GoHighLevel")
+
+    def test_guard_rules(self):
+        config = {"url": "https://mcp.example.com/ads"}
+        r = self.create(config={**config, "guard": "not_a_guard"})
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("not_a_guard", r.json()["detail"])
+        cid = self.create(config=config).json()["id"]
+        path = f"/admin/capabilities/{cid}"
+        # Adding a guard where there was none only tightens: any capabilities admin
+        r = self.client.patch(path, json={"config": {**config, "guard": "meta_ads"}}, headers=self.admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        for change in ({**config, "guard": "gohighlevel"}, config):  # changing or removing it
+            self.assertEqual(self.client.patch(path, json={"config": change}, headers=self.admin).status_code, 403)
+        self.assertEqual(self.client.patch(path, json={"config": {**config, "guard": "typo"}},
+                                           headers=self.super).status_code, 422)
+        self.assertEqual(self.client.patch(path, json={"config": {**config, "guard": "meta_ads", "timeout_seconds": 20}},
+                                           headers=self.admin).status_code, 200)  # same guard: other changes are fine
+        r = self.client.patch(path, json={"config": config}, headers=self.super)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertNotIn("guard", r.json()["config"])
+
     def test_create_and_list(self):
         r = self.create()
         self.assertEqual(r.status_code, 201, r.text)

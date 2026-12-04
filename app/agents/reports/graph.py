@@ -4,8 +4,9 @@ guard → plan → prepare → act → verify → render → answer
 
 - guard: the same prompt-injection check as the documents agent.
 - plan: understands the request (period, metrics, format, a skill that fits) or asks one clarifying question.
-- prepare: picks the model (the skill's own, if this user may use it; otherwise REPORTS_AGENT_MODEL) and
-  loads the skill's instructions (WP13).
+- prepare: picks the model (the skill's own, if this user may use it; otherwise the user's reports model:
+  their choice, the admin defaults or REPORTS_AGENT_MODEL, see providers/agent_models.py) and loads the
+  skill's instructions (WP13).
 - act: a tool-calling loop over ONLY the tools this user may call now (capability gateway: RBAC, whitelist,
   read-only, data classes, the chat's switched-off MCP servers), at most `max_tool_calls` calls. Every
   output is kept server side under a result_id (results.py); the model sees a preview.
@@ -18,14 +19,18 @@ guard → plan → prepare → act → verify → render → answer
 - answer: the report in Markdown plus its sources (tool, operation and period of every output used),
   built from the calls themselves, never from the model's memory.
 
-Per request the API passes in config["configurable"]: access, claims, disabled_mcps, max_tool_calls and an
-optional async progress(stage, text) callback. The conversation (questions and answers) is kept by the
+Chat attachments are data too: each document attachment is kept like a tool output (results.py, under its
+own result_id, capability "attachment"), so its figures are verified and it is listed as a source; images
+go to the model only if it reads them.
+
+Per request the API passes in config["configurable"]: access, claims, disabled_mcps, max_tool_calls, the
+attachment ids and user_id (attachments), and an optional async progress(stage, text) callback. The conversation (questions and answers) is kept by the
 checkpointer under the thread id; tool outputs are not.
 """
+import asyncio
 import json
 import logging
 import operator
-import os
 import re
 from typing import Annotated
 
@@ -35,15 +40,17 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 from typing_extensions import TypedDict
 
+from agents.common import data_classes
 from agents.reports import render as report_render
 from agents.reports import results
+from attachments import context as attachment_context
 from capabilities import gateway, periods
 from capabilities.catalog import data_class_rank
 from capabilities.gateway import CapabilityError
 from capabilities.skills import runtime as skills
 from core import prompt_safety
 from reports import tables as report_tables
-from core.config import CHAT_MODEL
+from providers import agent_models
 from providers import gateway as model_gateway
 from providers.gateway import ModelError
 
@@ -58,8 +65,12 @@ FORMATS = ("", *report_render.FILE_FORMATS)
 MAX_FILE_TABLES = 10
 MAX_FILE_CHARTS = 6
 
-NO_MODEL = ("El asistente de informes no tiene un modelo disponible para ti. Pide a un administrador que "
-            "habilite y te asigne el modelo del asistente.")
+NO_MODEL = ("El asistente de informes no tiene un modelo disponible para ti con estos datos. Pide a un "
+            "administrador que habilite y te asigne un modelo para el asistente.")
+PREFERENCE_SKIPPED = ("Se usó {model}: el modelo que elegiste ({preferred}) no puede recibir estos datos o ya "
+                      "no está disponible para ti.")
+ATTACHMENT_CAPABILITY = "attachment"
+ATTACHMENT_OPERATION = "adjunto"
 NO_TOOLS = ("No tienes herramientas de datos disponibles para preparar informes. Pide a un administrador que "
             "te asigne las fuentes de datos que necesitas.")
 FAILED = "Lo siento, no pude preparar el informe. Intenta de nuevo en unos minutos."
@@ -69,23 +80,30 @@ FILE_READY = "Archivo generado: {filename} (disponible hasta el {until})."
 PLAN_PROMPT = """Eres el planificador del asistente de informes de Cooperativa Barcelona (CoopBarcelona).
 Hoy es {today} (zona horaria de la cooperativa). Decide qué hacer con el último mensaje del usuario.
 
-Herramientas de datos que este usuario puede usar:
+{sources}
+
+Responde en JSON:
+- intent: "report" si pide datos, cifras o un informe que las herramientas o los archivos adjuntos pueden dar; \
+"clarify" si falta algo imprescindible (por ejemplo, de qué fuente o cuenta) y no se puede suponer razonablemente; \
+"chat" si es un saludo, una pregunta sobre lo que puedes hacer o algo que las herramientas no cubren.
+- reply: para "clarify", UNA pregunta breve; para "chat", la respuesta breve en español (si piden algo que las \
+herramientas no cubren, dilo). Vacío para "report".
+""" + """{plan_fields}
+Nunca inventes datos: tú solo planificas."""
+
+# The report fields of a plan (also used by the assistant's router, agents/assistant/graph.py)
+PLAN_FIELDS = """- skill: el nombre exacto de un skill de la lista si la petición coincide con su descripción; si no, vacío.
+- period_preset, since, until: el periodo pedido (un preset de {presets}, o since/until YYYY-MM-DD). Si no se \
+indica periodo, usa period_preset "last_30_days". Deja vacío lo que no uses.
+- metrics: las métricas o datos pedidos, en pocas palabras.
+- format: el formato de archivo pedido ({formats}); vacío si no se pide un archivo (el informe va en el chat)."""
+
+SOURCES_SECTION = """Herramientas de datos que este usuario puede usar:
 {tools}
 
 {skills}
 
-Responde en JSON:
-- intent: "report" si pide datos, cifras o un informe que las herramientas pueden dar; "clarify" si falta algo \
-imprescindible (por ejemplo, de qué fuente o cuenta) y no se puede suponer razonablemente; "chat" si es un saludo, \
-una pregunta sobre lo que puedes hacer o algo que las herramientas no cubren.
-- reply: para "clarify", UNA pregunta breve; para "chat", la respuesta breve en español (si piden algo que las \
-herramientas no cubren, dilo). Vacío para "report".
-- skill: el nombre exacto de un skill de la lista si la petición coincide con su descripción; si no, vacío.
-- period_preset, since, until: el periodo pedido (un preset de {presets}, o since/until YYYY-MM-DD). Si no se \
-indica periodo, usa period_preset "last_30_days". Deja vacío lo que no uses.
-- metrics: las métricas o datos pedidos, en pocas palabras.
-- format: el formato de archivo pedido ({formats}); vacío si no se pide un archivo (el informe va en el chat).
-Nunca inventes datos: tú solo planificas."""
+Archivos adjuntos de esta conversación: {attachments}"""
 
 PLAN_SCHEMA = {
     "type": "object",
@@ -112,7 +130,8 @@ Plan:
 - Formato: {fmt}
 
 Reglas:
-1. Usa SOLO los datos que devuelven las herramientas. No inventes ni estimes cifras.
+1. Usa SOLO los datos que devuelven las herramientas y los de los archivos adjuntos (<adjuntos>, cada uno con su \
+result_id). No inventes ni estimes cifras.
 2. Llama a las herramientas que necesites (como máximo {max_calls} llamadas) con el periodo del plan; si una \
 falla, dilo en el informe en vez de suponer el dato.
 3. Cada salida llega dentro de <tool_result> con un result_id; si es larga solo ves una parte, pero se guarda \
@@ -132,7 +151,8 @@ COMPOSE_PROMPT = """Redacta ahora el informe final en JSON:
 periodo viene. Si faltó algún dato, dilo.
 - title: un título corto para el informe.
 - figures: cada cifra importante del informe, con label, value (el número exactamente como aparece en la \
-salida de la herramienta, o redondeado), result_id (el de la salida de donde viene) y calculated (true si la \
+salida de la herramienta o el adjunto, o redondeado), result_id (el de la salida o el adjunto de donde viene) y \
+calculated (true si la \
 calculaste tú a partir de otras cifras, por ejemplo una suma o un porcentaje; en ese caso result_id puede ir vacío).
 No incluyas cifras que no estén en las salidas de las herramientas.
 {file_rules}"""
@@ -211,7 +231,8 @@ class ReportState(TypedDict, total=False):
 
 
 def default_model() -> str:
-    return os.getenv(MODEL_ENV) or f"openai:{CHAT_MODEL}"
+    """The environment default (REPORTS_AGENT_MODEL); users get theirs from providers/agent_models.py."""
+    return agent_models.env_default(AGENT_KEY)
 
 
 # --- Helpers -------------------------------------------------------------------------------------------
@@ -402,24 +423,64 @@ async def guard(state: ReportState, config: RunnableConfig = None):
     return {"blocked": True, **_finish(prompt_safety.BLOCKED_MESSAGE)}
 
 
+def attachment_names(attachments) -> str:
+    return ", ".join(a.filename for a in attachments) if attachments else "ninguno"
+
+
+def plan_fields() -> str:
+    return PLAN_FIELDS.format(presets=", ".join(periods.PRESETS),
+                              formats=", ".join(f"{f} ({report_render.FORMAT_NAMES[f]})"
+                                                for f in report_render.FILE_FORMATS))
+
+
+def sources_section(specs, available, attachments) -> str:
+    return SOURCES_SECTION.format(tools=_tool_list(specs),
+                                  skills=skills.listing(available) or "No hay skills disponibles.",
+                                  attachments=attachment_names(attachments))
+
+
+def start_data_class(state, attachments) -> str:
+    """What the run carries before any tool: the conversation so far and its attachments."""
+    return data_classes.higher(state.get("history_data_class") or "internal",
+                               data_classes.attachments_class(attachments))
+
+
+def choose_model(access, data_class: str) -> agent_models.Choice:
+    """The user's reports model for this data. Raises agent_models.NoModel."""
+    return agent_models.resolve(access, AGENT_KEY, data_class)
+
+
+def model_note(choice: agent_models.Choice) -> list[str]:
+    return [PREFERENCE_SKIPPED.format(model=choice.model, preferred=choice.preferred)] if choice.preferred else []
+
+
+def accept_plan(decided: dict, specs, available, attachments, model: str, data_class: str, notes: list) -> dict:
+    """The state update for a report plan the model decided (intent "report")."""
+    if not specs and not attachments:
+        return _finish(NO_TOOLS, data_class, model)
+    if decided.get("skill") not in {s.key for s in available}:
+        decided["skill"] = ""
+    if decided.get("format") not in FORMATS:
+        decided["format"] = ""
+    return {"plan": decided, "model": model, "data_class": data_class, "notes": notes}
+
+
 async def plan(state: ReportState, config: RunnableConfig = None):
     conf = _conf(config)
     access, session_off = conf["access"], _session_off(config)
-    history_class = state.get("history_data_class") or "internal"
-    model = default_model()
+    attachments = attachment_context.from_config(config)
+    history_class = start_data_class(state, attachments)
     try:
-        model_gateway.authorize(access, model, history_class, needs_tools=True, needs_json_schema=True)
-    except ModelError as e:
+        choice = choose_model(access, history_class)
+    except agent_models.NoModel as e:
         log.warning("Report agent model unusable for this user: %s", e)
         return _finish(NO_MODEL)
+    model = choice.model
     await _progress(config, "plan", "Entendiendo la petición…")
     specs = gateway.tools_for(access, model, session_off)
     available = skills.available(access, model, session_off)
-    prompt = PLAN_PROMPT.format(today=periods.today().isoformat(), tools=_tool_list(specs),
-                                skills=skills.listing(available) or "No hay skills disponibles.",
-                                presets=", ".join(periods.PRESETS),
-                                formats=", ".join(f"{f} ({report_render.FORMAT_NAMES[f]})"
-                                                  for f in report_render.FILE_FORMATS))
+    prompt = PLAN_PROMPT.format(today=periods.today().isoformat(), sources=sources_section(specs, available, attachments),
+                                plan_fields=plan_fields())
     messages = [{"role": "system", "content": prompt + prompt_safety.UNTRUSTED_RULE}, *_history(state)]
     try:
         result = await model_gateway.chat(access, model, messages, history_class, json_schema=PLAN_SCHEMA,
@@ -434,13 +495,7 @@ async def plan(state: ReportState, config: RunnableConfig = None):
     intent = decided.get("intent")
     if intent in ("clarify", "chat"):
         return _finish(decided.get("reply") or FAILED, history_class, model)
-    if not specs:
-        return _finish(NO_TOOLS, history_class, model)
-    if decided.get("skill") not in {s.key for s in available}:
-        decided["skill"] = ""
-    if decided.get("format") not in FORMATS:
-        decided["format"] = ""
-    return {"plan": decided, "model": model, "data_class": history_class}
+    return accept_plan(decided, specs, available, attachments, model, history_class, model_note(choice))
 
 
 async def prepare(state: ReportState, config: RunnableConfig = None):
@@ -468,7 +523,21 @@ async def prepare(state: ReportState, config: RunnableConfig = None):
             "data_class": _higher(data_class, skill.data_class)}
 
 
-def _act_messages(state, access, session_off, max_calls) -> list[dict]:
+def keep_attachments(access, attachments) -> dict[str, str]:
+    """Keeps the text of each document attachment like a tool output (results.py), so the report's figures
+    can cite it and be verified against it. Returns attachment id -> result_id."""
+    kept = {}
+    data_class = data_classes.attachments_class(attachments)
+    for attachment in attachments:
+        if attachment.kind != "document":
+            continue
+        stored = results.put(access.user_id, ATTACHMENT_CAPABILITY, attachment.filename, ATTACHMENT_OPERATION, {},
+                             data_class, "\n\n".join(attachment.chunks), attachment.truncated)
+        kept[attachment.id] = stored.id
+    return kept
+
+
+def _act_messages(state, access, session_off, max_calls, attachment_parts=None) -> list[dict]:
     plan_ = state["plan"]
     system = ACT_PROMPT.format(period=_period_text(_period(plan_)), metrics=", ".join(plan_.get("metrics") or [])
                                or "los que pida el usuario", fmt=plan_.get("format") or "no indicado",
@@ -477,7 +546,11 @@ def _act_messages(state, access, session_off, max_calls) -> list[dict]:
         loaded = skills.load(access, state["skill"], state["model"], session_off)
         system += SKILL_SECTION.format(name=loaded["skill"].name, version=loaded["skill"].version,
                                        read_tool=skills.READ_SKILL_FILE, instructions=loaded["instructions"])
-    return [{"role": "system", "content": system + prompt_safety.UNTRUSTED_RULE}, *_history(state)]
+    history = _history(state)
+    messages = [{"role": "system", "content": system + prompt_safety.UNTRUSTED_RULE}, *history[:-1]]
+    if attachment_parts:
+        messages.append({"role": "user", "content": attachment_parts})  # data, right before the question
+    return [*messages, *history[-1:]]
 
 
 async def act(state: ReportState, config: RunnableConfig = None):
@@ -489,12 +562,20 @@ async def act(state: ReportState, config: RunnableConfig = None):
     tools = [s.as_openai_tool() for s in specs.values()]
     if state.get("skill"):
         tools += [t for t in skills.tool_specs() if t["function"]["name"] == skills.READ_SKILL_FILE]
+    attachments = attachment_context.from_config(config)
+    result_ids, parts = [], None
+    if attachments:
+        kept = keep_attachments(access, attachments)
+        result_ids += list(kept.values())
+        data_class = data_classes.higher(data_class, data_classes.attachments_class(attachments))
+        parts, _ = await asyncio.to_thread(attachment_context.build, attachments, state["messages"][-1].content,
+                                           agent_models.supports_vision(model), kept)
     try:
-        messages = _act_messages(state, access, session_off, max_calls)
+        messages = _act_messages(state, access, session_off, max_calls, parts)
     except skills.SkillError:
         return _finish(FAILED)
     names = {s.capability_key: s.description.split(":", 1)[0] for s in specs.values()}
-    result_ids, calls, notes = [], 0, list(state.get("notes") or [])
+    calls, notes = 0, list(state.get("notes") or [])
     try:
         while True:
             offered = tools if calls < max_calls else None
@@ -664,8 +745,11 @@ async def answer(state: ReportState, config: RunnableConfig = None):
               "skill": state.get("skill") or None, "format": state["plan"].get("format") or None,
               # What the answer used: a reconnect to this conversation needs them again (conversations)
               "model": state["model"],
-              "capabilities": sorted({r.capability_key for r in run_results.values()}
-                                     | ({state["skill"]} if state.get("skill") else set()))}
+              "capabilities": sorted({r.capability_key for r in run_results.values()
+                                      if r.capability_key != ATTACHMENT_CAPABILITY}
+                                     | ({state["skill"]} if state.get("skill") else set())),
+              "attachments": [r.capability_name for r in run_results.values()
+                              if r.capability_key == ATTACHMENT_CAPABILITY]}
     history_class = _higher(state.get("history_data_class") or "internal", state["data_class"])
     return {"report": report, "messages": [AIMessage(content=text)], "history_data_class": history_class}
 

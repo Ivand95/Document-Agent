@@ -398,6 +398,20 @@ class AdminApiTest(ModelsCase):
         self.assertEqual(self.client.get("/admin/models/usage?group_by=secret", headers=self.admin).status_code, 422)
         self.assertEqual(self.client.get("/admin/models/usage?month=2026-13x", headers=self.admin).status_code, 422)
 
+    def test_usage_by_user_has_name_and_email(self):
+        access, claims = self.user()
+        gone = str(uuid.uuid4())
+        with mock.patch.object(llm, "client") as client:
+            client.return_value.chat.completions.create.return_value = response(cost=0.25)
+            asyncio.run(gateway.chat(access, "openrouter:vendor/fast", [], "public"))
+        self.usage_rows().append({**self.usage_rows()[0], "id": str(uuid.uuid4()), "user_id": gone})
+        rows = {r["user_id"]: r for r in self.client.get("/admin/models/usage?group_by=user_id",
+                                                          headers=self.admin).json()["rows"]}
+        self.assertEqual((rows[claims["user_id"]]["name"], rows[claims["user_id"]]["email"]), ("Test", claims["sub"]))
+        self.assertEqual((rows[gone]["name"], rows[gone]["email"]), (None, None))
+        by_model = self.client.get("/admin/models/usage?group_by=model", headers=self.admin).json()["rows"][0]
+        self.assertNotIn("email", by_model)
+
     def test_deleting_a_model(self):
         mid = self.model_row("vendor/plain")["id"]
         self.assertEqual(self.client.delete(f"/admin/models/{mid}", headers=self.admin).status_code, 204)

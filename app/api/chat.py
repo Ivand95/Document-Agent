@@ -1,4 +1,4 @@
-"""Chat endpoints: stateless POST /chat and the WebSocket conversations (documents and audio)."""
+"""Chat endpoints: stateless POST /chat and the WebSocket conversations (assistant, documents, reports, audio)."""
 
 import asyncio
 import json
@@ -32,6 +32,11 @@ router = APIRouter()
 _app_graph = None
 _app_audio_graph = None
 _app_reports_graph = None
+_app_assistant_graph = None
+
+ASSISTANT = "assistant"
+# The agents the assistant combines: a user may use it with `use` on either, and gets the paths they have
+ASSISTANT_PATHS = ("documents", "reports")
 
 INTERNAL_ERROR = "Ocurrió un error interno. Código: {cid}"
 UNAVAILABLE = "No se pudieron comprobar tus permisos. Intenta de nuevo en unos minutos."
@@ -71,16 +76,37 @@ def get_app_reports_graph():
     return _app_reports_graph
 
 
+def get_app_assistant_graph():
+    global _app_assistant_graph
+    if _app_assistant_graph is None:
+        from agents.assistant.graph import app_assistant_graph
+
+        _app_assistant_graph = app_assistant_graph
+    return _app_assistant_graph
+
+
 async def warm_up_graphs():
-    for loader in (get_app_graph, get_app_audio_graph, get_app_reports_graph):
+    for loader in (get_app_graph, get_app_audio_graph, get_app_reports_graph, get_app_assistant_graph):
         try:
             await asyncio.to_thread(loader)
         except Exception:
             log.exception("Could not preload %s; it will load on first use", loader.__name__)
 
 
-def agent_inputs(message: str, claims: dict, access: Access, audio: bool = False, reports: bool = False) -> dict:
-    """Graph input. Document categories come from RBAC (deny by default: an empty list finds nothing)."""
+def assistant_paths(access: Access) -> list[str]:
+    return [p for p in ASSISTANT_PATHS if access.can("use", "agent", p)]
+
+
+def agent_allowed(access: Access, agent_id: str) -> bool:
+    if agent_id == ASSISTANT:
+        return bool(assistant_paths(access))
+    return access.can("use", "agent", agent_id)
+
+
+def agent_inputs(message: str, claims: dict, access: Access, audio: bool = False, reports: bool = False,
+                 documents: bool = True) -> dict:
+    """Graph input. Document categories come from RBAC (deny by default: an empty list finds nothing);
+    documents=False (an assistant user without the documents agent) searches none."""
     if reports:
         return {"messages": [HumanMessage(content=message)]}
     inputs = {
@@ -89,7 +115,7 @@ def agent_inputs(message: str, claims: dict, access: Access, audio: bool = False
         "position": claims.get("position") or "",
     }
     if not audio:
-        inputs["allowed_categories"] = access.doc_categories()
+        inputs["allowed_categories"] = access.doc_categories() if documents else []
     return inputs
 
 
@@ -116,7 +142,7 @@ async def chat_endpoint(
     inputs = agent_inputs(request.message, claims, access)
     # The graph has a checkpointer, so every call needs a thread id; a fresh one keeps this stateless.
     # disabled_mcps: MCP servers switched off for this request (agents that use tools leave them out)
-    config = {"configurable": {"thread_id": str(uuid.uuid4()),
+    config = {"configurable": {"thread_id": str(uuid.uuid4()), "access": access, "claims": claims,
                                "disabled_mcps": sorted({k for k in request.disabled_mcps if isinstance(k, str)}),
                                **attachment_config(access, attachments)}}
 
@@ -227,7 +253,7 @@ async def authorize_socket(token: str, agent_id: str) -> tuple[dict, Access]:
         raise SocketRefused(1011, "Could not check permissions", UNAVAILABLE)
     if access is None:
         raise SocketRefused(1008, "Could not validate credentials")
-    if not access.can("use", "agent", agent_id):
+    if not agent_allowed(access, agent_id):
         raise SocketRefused(1008, f"Not authorized for {agent_id} conversations", NOT_ALLOWED)
     return claims, access
 
@@ -249,17 +275,47 @@ def ready_frame(live, history: list, warnings: list) -> dict:
 
 def used_by_answer(agent_id: str, result: dict, live) -> dict:
     """What this answer used, for the conversation's reconnect checks."""
+    attachments = bool(live.attachments)
+    if agent_id == ASSISTANT:
+        used = (result.get("result") or {}).get("used") or {}
+        return requirements.used(agent_id, models=used.get("models") or (), capabilities=used.get("capabilities") or (),
+                                 data_class=result.get("history_data_class"), attachments=attachments)
     if agent_id == "reports":
         report = result.get("report") or {}
         return requirements.used(agent_id, model=report.get("model"), capabilities=report.get("capabilities") or (),
-                                 data_class=result.get("history_data_class"))
-    return requirements.used(agent_id, attachments=bool(live.attachments))
+                                 data_class=result.get("history_data_class"), attachments=attachments)
+    if agent_id == "documents":
+        answer = result.get("answer") if isinstance(result.get("answer"), dict) else {}
+        return requirements.used(agent_id, model=answer.get("model"), data_class=result.get("history_data_class"),
+                                 attachments=attachments)
+    return requirements.used(agent_id, attachments=attachments)
+
+
+def report_quota(access: Access, limits: dict):
+    """For the assistant: counts one report when the router picks the reports path."""
+    def take() -> str | None:
+        if report_limits.take_request(access.user_id, limits["reports_per_hour"]):
+            return None
+        return RATE_LIMITED.format(n=limits["reports_per_hour"])
+    return take
+
+
+def assistant_answer(result: dict) -> dict:
+    """The assistant's answer fields: mode (documents | reports | chat), content as the agent of that path
+    gives it (documents: the answer object with its references; reports and chat: Markdown text), the
+    report fields on report turns, and the models it used."""
+    out = result.get("result") or {}
+    mode = out.get("mode") or "chat"
+    fields = {"mode": mode, "content": out.get("content") or "", "models": (out.get("used") or {}).get("models") or []}
+    if mode == "reports":
+        fields.update(report_answer(out.get("report") or {}))
+    return fields
 
 
 async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     """
-    Client connects to: ws://host/ws/chat (or /ws/chat/audio, /ws/chat/reports), with no token in the URL
-    (URLs end up in access logs). Its first frame must be {"type": "auth", "token": "<jwt>"}, sent within
+    Client connects to: ws://host/ws/chat/assistant (or /ws/chat, /ws/chat/audio, /ws/chat/reports), with no
+    token in the URL (URLs end up in access logs). Its first frame must be {"type": "auth", "token": "<jwt>"}, sent within
     AUTH_TIMEOUT_SECONDS. Add "conversation_id" to go back to a saved conversation (GET /chat/conversations
     lists them); without it a new conversation starts. The server answers
     {"type": "ready", "conversation_id", "history": [{"role", "content"}], "warnings": [...], "attachments": [...]},
@@ -271,18 +327,21 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     The token is checked again before every message (expiry, revocation, permissions).
     A client renews it without reconnecting by sending another {"type": "auth", "token": "<new token>"}.
     MCP servers can be switched off for this conversation with {"type": "mcp_toggle"} (see mcp_frame).
-    Documents chat only: a message frame may name files uploaded to POST /chat/attachments,
+    Every chat but audio: a message frame may name files uploaded to POST /chat/attachments,
     {"message": "...", "attachments": ["<id>"]}; they stay in the conversation (kept with it until it is
     deleted), and every answer lists them ("attachments").
     Every answer carries the conversation_id. See conversations/ for how long conversations are kept.
-    Reports chat only: while it works the server sends {"type": "progress", "stage": "...", "content": "..."}
+    Reports chat: while it works the server sends {"type": "progress", "stage": "...", "content": "..."}
     frames, and the answer adds sources, unverified, file, format and skill (see report_answer).
+    Assistant chat (/ws/chat/assistant: documents and reports in one conversation, for users with either
+    agent): the answer adds mode and models (see assistant_answer); report turns send progress frames and
+    the report fields too.
     """
     if not origin_allowed(websocket.headers.get("origin")):
         await websocket.close(code=1008, reason="Origin not allowed")
         return
 
-    audio, reports = agent_id == "audio", agent_id == "reports"
+    audio, reports, assistant = agent_id == "audio", agent_id == "reports", agent_id == ASSISTANT
     await websocket.accept()
     try:
         first = await receive_auth_frame(websocket)
@@ -388,7 +447,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 log.exception("[%s] could not load permissions", cid)
                 await send_error(websocket, UNAVAILABLE)
                 continue
-            if access is None or not access.can("use", "agent", agent_id):
+            if access is None or not agent_allowed(access, agent_id):
                 await send_error(websocket, NO_LONGER_ALLOWED)
                 await websocket.close(code=1008)
                 return
@@ -407,7 +466,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
 
             async with live.lock:
                 attachments = []
-                if not audio and not reports:
+                if not audio:
                     try:
                         await conversations.load_attachments(live)
                         attachments = chat_attachments.resolve(
@@ -428,24 +487,31 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                     await send_error(websocket, "Esta conversación no admite archivos adjuntos.")
                     continue
 
-                run = {}
+                async def progress(stage: str, content: str):
+                    await websocket.send_text(json.dumps({"type": "progress", "stage": stage, "content": content}))
+
+                # The agents on the model gateway need the user's access (models, tools, data classes)
+                run = {} if audio else {"access": access, "claims": claims}
+                paths = assistant_paths(access) if assistant else []
                 if reports:
                     limits = report_limits.for_user(access)
                     if not report_limits.take_request(access.user_id, limits["reports_per_hour"]):
                         await send_error(websocket, RATE_LIMITED.format(n=limits["reports_per_hour"]))
                         continue
-
-                    async def progress(stage: str, content: str):
-                        await websocket.send_text(json.dumps({"type": "progress", "stage": stage, "content": content}))
-
-                    run = {"access": access, "claims": claims, "max_tool_calls": limits["max_tool_calls"],
-                           "progress": progress}
+                    run.update({"max_tool_calls": limits["max_tool_calls"], "progress": progress})
+                elif assistant:
+                    run.update({"paths": paths, "progress": progress})
+                    if "reports" in paths:
+                        limits = report_limits.for_user(access)
+                        run.update({"max_tool_calls": limits["max_tool_calls"],
+                                    "report_quota": report_quota(access, limits)})
 
                 # The question itself is not logged: it can contain member data
                 log.info("[%s] question from department '%s' (%d chars, %d attachments)", cid, department,
                          len(user_message), len(attachments))
 
-                inputs = agent_inputs(user_message, claims, access, audio, reports)
+                inputs = agent_inputs(user_message, claims, access, audio, reports,
+                                      documents=not assistant or "documents" in paths)
                 # Agents that use tools read disabled_mcps and leave those servers out (gateway session_off)
                 config = {"configurable": {"thread_id": live.id, "conversation_id": live.id,
                                            "disabled_mcps": sorted(live.mcps_off),
@@ -466,6 +532,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
 
             if reports:
                 result = {"answer": result["report"]["answer"], "report": result["report"]}
+            elif assistant:
+                result = {**result, "answer": (result.get("result") or {}).get("content") or ""}
             answer = {
                 "type": "answer",
                 "conversation_id": live.id,
@@ -476,7 +544,9 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
             }
             if reports:
                 answer.update(report_answer(result["report"]))
-            elif not audio:
+            elif assistant:
+                answer.update(assistant_answer(result))
+            if not audio:
                 # The files this conversation still has (one that was removed is no longer listed)
                 answer["attachments"] = [a.public() for a in attachments]
             await websocket.send_text(json.dumps(answer))
@@ -509,3 +579,10 @@ async def websocket_chat_audio(websocket: WebSocket):
 async def websocket_chat_reports(websocket: WebSocket):
     """The report agent (WP12): needs `use` on the agent `reports`."""
     await chat_socket(websocket, get_app_reports_graph, "reports")
+
+
+@router.websocket("/ws/chat/assistant")
+async def websocket_chat_assistant(websocket: WebSocket):
+    """The assistant (documents and reports in one conversation): needs `use` on either agent, and offers
+    the paths the user has."""
+    await chat_socket(websocket, get_app_assistant_graph, ASSISTANT)

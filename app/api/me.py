@@ -1,11 +1,14 @@
 """The signed-in user's own information."""
 import logging
+from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, Field
 
 from api.deps import get_access
 from capabilities import gateway
 from capabilities.skills import runtime as skills
+from providers import agent_models
 from rbac.model import Access
 
 log = logging.getLogger("main")
@@ -40,3 +43,47 @@ def my_skills(access: Access = Depends(get_access)):
     user): name, description and output formats, for the UI."""
     return {"skills": [{"key": s.key, "name": s.name, "description": s.description, "version": s.version,
                         "output_formats": list(s.output_formats)} for s in skills.available(access)]}
+
+
+AgentKey = Literal["documents", "reports"]
+
+
+class ModelChoice(BaseModel):
+    model: str = Field(min_length=3, max_length=200)
+
+
+def _my_agents(access: Access) -> list[str]:
+    return [a for a in agent_models.AGENTS if access.can("use", "agent", a)]
+
+
+def _agent_or_403(access: Access, agent: str) -> None:
+    if agent not in _my_agents(access):
+        raise HTTPException(status_code=403, detail="No tienes permiso para usar este asistente.")
+
+
+@router.get("/models")
+def my_models(access: Access = Depends(get_access)):
+    """Per agent the user may use (documents, reports; the assistant uses both): their own choice, the model
+    they get now for internal data and why (source: user | department | role | env), the environment
+    default, and the models they may pick (with the most restricted data each may read). A conversation
+    whose data a model may not read moves on to the next candidate for that answer."""
+    return {"agents": agent_models.my_models(access, _my_agents(access)), "order": list(agent_models.SOURCES)}
+
+
+@router.put("/models/{agent}")
+def choose_model(agent: AgentKey, request: ModelChoice, access: Access = Depends(get_access)):
+    """Sets the user's own default model for the agent, among the ones GET /me/models lists."""
+    _agent_or_403(access, agent)
+    try:
+        model = agent_models.set_preference(access, agent, request.model)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    return {"agent": agent, "model": model}
+
+
+@router.delete("/models/{agent}", status_code=204)
+def clear_model(agent: AgentKey, access: Access = Depends(get_access)):
+    """Back to the admin default (or the environment's)."""
+    _agent_or_403(access, agent)
+    agent_models.clear_preference(access, agent)
+    return Response(status_code=204)

@@ -159,16 +159,24 @@ def _joined(pieces: list[str], picked: list[int]) -> str:
     return "\n\n".join(out)
 
 
-def build(attachments, query: str) -> tuple[list, list]:
+IMAGE_NOT_SENT = "(Imagen adjunta: el modelo de esta respuesta no lee imágenes, así que no se envía.)"
+
+
+def build(attachments, query: str, images_allowed: bool = True, result_ids: dict | None = None) -> tuple[list, list]:
     """(content parts of the data message for the model, the attachments in the order of their ids there).
 
     The block is <adjuntos><adjunto id="1" archivo="…" tipo="documento|imagen">…</adjunto>…</adjuntos>,
-    followed by one image part per image, in the same order as the image entries."""
+    followed by one image part per image, in the same order as the image entries. images_allowed=False
+    (a model that doesn't read images) sends none and says so in their entries. result_ids: attachment id
+    -> the result_id the report agent keeps its text under, shown as an attribute so figures can cite it."""
     documents = [a for a in attachments if a.kind == "document"]
     picked = dict(zip((id(d) for d in documents), select(documents, query), strict=True))
     entries, images = [], []
     for attachment in attachments:
         if attachment.kind == "image":
+            if not images_allowed:
+                entries.append(({"archivo": attachment.filename, "tipo": "imagen"}, IMAGE_NOT_SENT))
+                continue
             images.append(attachment)
             entries.append(({"archivo": attachment.filename, "tipo": "imagen",
                              "imagen": len(images)}, "(Imagen adjunta: se envía a continuación.)"))
@@ -177,9 +185,22 @@ def build(attachments, query: str) -> tuple[list, list]:
         partial = len(chosen) < len(attachment.chunks) or attachment.truncated
         text = _joined(attachment.chunks, chosen) if chosen else GAP
         entries.append(({"archivo": attachment.filename, "tipo": "documento",
+                         "result_id": (result_ids or {}).get(attachment.id),
                          "extracto": "partes relevantes" if partial else None}, text))
     parts = [{"type": "text", "text": prompt_safety.wrap_untrusted(CONTAINER, ITEM, entries)}]
     for image in images:
         url = f"data:{image.media_type};base64,{base64.b64encode(image.image).decode()}"
         parts.append({"type": "image_url", "image_url": {"url": url, "detail": "auto"}})
     return parts, list(attachments)
+
+
+def from_config(config) -> list:
+    """The attachments the API passed for this question (ids in config["configurable"]), still in the store,
+    of this user."""
+    from attachments import store
+
+    conf = (config or {}).get("configurable") or {}
+    ids, user_id = conf.get("attachments") or [], conf.get("user_id")
+    if not ids or not user_id:
+        return []
+    return store.get_many(user_id, ids)[0]
