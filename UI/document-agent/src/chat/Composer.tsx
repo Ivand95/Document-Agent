@@ -1,7 +1,7 @@
 // src/chat/Composer.tsx
 import Send from "@mui/icons-material/Send";
 import { CircularProgress } from "@mui/material";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { AgentSelector } from "./AgentSelector";
 import { pastedName } from "./attachmentRules";
 import type { AgentDef, AgentId } from "./chatTypes";
@@ -31,6 +31,8 @@ interface ComposerProps {
   note?: ReactNode;
   /** A file is still uploading: sending waits for it */
   uploading?: boolean;
+  /** Changes when the text box must take the focus with the cursor at the end (e.g. after picking a skill) */
+  focusSignal?: number;
 }
 
 export const Composer = ({
@@ -47,6 +49,7 @@ export const Composer = ({
   options,
   note,
   uploading = false,
+  focusSignal,
 }: ComposerProps) => {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const online = status === "online";
@@ -58,6 +61,18 @@ export const Composer = ({
     el.style.height = "auto";
     el.style.height = `${Math.max(el.scrollHeight, 16)}px`;
   }, [input]);
+
+  useEffect(() => {
+    if (focusSignal === undefined) return;
+    // Next frame: after the menus close and give the focus back to their button
+    const frame = requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusSignal]);
 
   const submit = () => {
     const trimmed = input.trim();

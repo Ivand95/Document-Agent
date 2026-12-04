@@ -20,6 +20,11 @@ export const activeVersionText = (skill: { config: Record<string, unknown> }) =>
 };
 
 /** Skills shipped with the app: updated with it, never replaced by an upload */
+/** Confirmation text for activating a version. A built-in skill goes back to the shipped version on the next app update that changes it. */
+export const activateMessage = (builtin: boolean): string =>
+  "Su nombre, descripción y clase de datos pasan a ser los del skill. La clase de datos nunca baja." +
+  (builtin ? " Al actualizar la app se activará la versión incluida." : "");
+
 export const isBuiltin = (skill: { config: Record<string, unknown> }) => skill.config?.builtin === true;
 
 /** What the upload dialog says after a successful upload */

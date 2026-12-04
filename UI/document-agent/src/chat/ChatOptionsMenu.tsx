@@ -1,13 +1,16 @@
 // src/chat/ChatOptionsMenu.tsx
 import Add from "@mui/icons-material/Add";
 import ArrowRight from "@mui/icons-material/ArrowRight";
+import AutoAwesome from "@mui/icons-material/AutoAwesome";
 import AttachFile from "@mui/icons-material/AttachFile";
 import Build from "@mui/icons-material/Build";
 import { Badge, CircularProgress, IconButton, Menu, MenuItem, Switch } from "@mui/material";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { MySkill } from "../utils/api/skills";
 import { chatContainer } from "./chatContainer";
 import type { McpToggle } from "./chatTypes";
 import { toolsOffLabel } from "./reportRules";
+import { formatTags, skillsSummary } from "./skillPrompt";
 
 interface ChatOptionsMenuProps {
   /** A refusal panel is shown, or the chat is offline */
@@ -31,6 +34,17 @@ interface ChatOptionsMenuProps {
     /** Asks for the list again */
     onRetry: () => void;
   };
+  /** Reports agent: the skills this user can use (GET /me/skills) */
+  skills?: {
+    list: MySkill[] | null;
+    loading: boolean;
+    error: boolean;
+    /** The submenu opened: (re)load the list */
+    onOpen: () => void;
+    onRetry: () => void;
+    /** Fills the text box; the menus close */
+    onPick: (skill: MySkill) => void;
+  };
 }
 
 /** A menu row in the agent selector's style: gradient icon square, bold name, muted description */
@@ -53,23 +67,37 @@ export const ChatOptionsMenu = ({
   busy,
   attach,
   tools,
+  skills,
 }: ChatOptionsMenuProps) => {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [toolsAnchor, setToolsAnchor] = useState<HTMLElement | null>(null);
+  const [skillsAnchor, setSkillsAnchor] = useState<HTMLElement | null>(null);
+  const skillsId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const menuId = useId();
   const toolsId = useId();
   // Offline or a refusal panel: the menus close (reset during render, so they don't reopen when it's enabled again)
-  if (disabled && (anchor !== null || toolsAnchor !== null)) {
+  if (disabled && (anchor !== null || toolsAnchor !== null || skillsAnchor !== null)) {
     setAnchor(null);
     setToolsAnchor(null);
+    setSkillsAnchor(null);
   }
-  if (!attach && !tools) return null;
+  if (!attach && !tools && !skills) return null;
 
   const off = tools?.mcps?.filter((m) => !m.enabled).length ?? 0;
   const close = () => {
     setToolsAnchor(null);
+    setSkillsAnchor(null);
     setAnchor(null);
+  };
+  const openTools = (el: HTMLElement) => {
+    setSkillsAnchor(null);
+    setToolsAnchor(el);
+  };
+  const openSkills = (el: HTMLElement) => {
+    setToolsAnchor(null);
+    setSkillsAnchor(el);
+    skills?.onOpen();
   };
 
   return (
@@ -142,11 +170,11 @@ export const ChatOptionsMenu = ({
             aria-haspopup="menu"
             aria-expanded={toolsAnchor !== null}
             aria-controls={toolsAnchor ? toolsId : undefined}
-            onClick={(e) => setToolsAnchor(e.currentTarget)}
+            onClick={(e) => openTools(e.currentTarget)}
             onKeyDown={(e) => {
               if (e.key === "ArrowRight") {
                 e.preventDefault();
-                setToolsAnchor(e.currentTarget);
+                openTools(e.currentTarget);
               }
             }}
           >
@@ -158,6 +186,28 @@ export const ChatOptionsMenu = ({
                   ? `${tools.mcps.length - off} de ${tools.mcps.length} activas en esta conversación`
                   : "Fuentes de datos para los informes"
               }
+              end={<ArrowRight className="chat-menu-option-end" fontSize="small" />}
+            />
+          </MenuItem>
+        )}
+        {skills && (
+          <MenuItem
+            className="chat-menu-option"
+            aria-haspopup="menu"
+            aria-expanded={skillsAnchor !== null}
+            aria-controls={skillsAnchor ? skillsId : undefined}
+            onClick={(e) => openSkills(e.currentTarget)}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowRight") {
+                e.preventDefault();
+                openSkills(e.currentTarget);
+              }
+            }}
+          >
+            <OptionBody
+              icon={<AutoAwesome sx={{ fontSize: 18 }} />}
+              name="Skills"
+              desc={skillsSummary(skills.list) ?? "Procedimientos para tus informes"}
               end={<ArrowRight className="chat-menu-option-end" fontSize="small" />}
             />
           </MenuItem>
@@ -230,6 +280,68 @@ export const ChatOptionsMenu = ({
                     onClick={(e) => e.stopPropagation()}
                     onChange={() => tools.onToggle(mcp.key, !mcp.enabled)}
                   />
+                </MenuItem>
+              );
+            })
+          )}
+        </Menu>
+      )}
+      {skills && (
+        <Menu
+          id={skillsId}
+          anchorEl={skillsAnchor}
+          open={skillsAnchor !== null && !disabled}
+          onClose={() => setSkillsAnchor(null)}
+          container={chatContainer}
+          anchorOrigin={{ vertical: "top", horizontal: "right" }}
+          transformOrigin={{ vertical: "top", horizontal: "left" }}
+          slotProps={{
+            paper: { className: "chat-menu chat-tools-menu chat-skills-menu" },
+            list: {
+              onKeyDown: (e: KeyboardEvent<HTMLUListElement>) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  setSkillsAnchor(null);
+                }
+              },
+            },
+          }}
+        >
+          {skills.error ? (
+            [
+              <MenuItem key="error" className="chat-menu-option chat-menu-note" disabled>
+                No se pudieron cargar los skills.
+              </MenuItem>,
+              <MenuItem key="retry" className="chat-menu-option" onClick={skills.onRetry}>
+                <OptionBody icon={<AutoAwesome sx={{ fontSize: 18 }} />} name="Reintentar" desc="Volver a cargar la lista" />
+              </MenuItem>,
+            ]
+          ) : skills.list === null ? (
+            <MenuItem className="chat-menu-option chat-menu-note" disabled>
+              <CircularProgress size={16} aria-label="Cargando skills" sx={{ color: "var(--chat-text)" }} />
+            </MenuItem>
+          ) : skills.list.length === 0 ? (
+            <MenuItem className="chat-menu-option chat-menu-note" disabled>
+              No tienes skills disponibles.
+            </MenuItem>
+          ) : (
+            skills.list.map((skill) => {
+              const formats = formatTags(skill.output_formats ?? []);
+              return (
+                <MenuItem
+                  key={skill.key}
+                  className="chat-menu-option chat-skill-row"
+                  title={skill.description}
+                  onClick={() => {
+                    close();
+                    skills.onPick(skill);
+                  }}
+                >
+                  <span className="agent-selector-option-text">
+                    <span className="agent-selector-option-name">{skill.name}</span>
+                    {skill.description && <span className="agent-selector-option-desc chat-skill-desc">{skill.description}</span>}
+                  </span>
+                  {formats && <span className="chat-skill-formats">{formats}</span>}
                 </MenuItem>
               );
             })

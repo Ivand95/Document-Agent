@@ -1257,6 +1257,26 @@
   font-weight: 700;
 }
 
+.chat-skills-menu.MuiPaper-root {
+  max-width: 360px;
+}
+
+.chat-skill-desc {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chat-skill-formats {
+  flex-shrink: 0;
+  align-self: flex-start;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--chat-text-muted);
+}
+
 /* The switch in the agent's accent color */
 .chat-tool-switch .MuiSwitch-switchBase.Mui-checked {
   color: var(--chat-accent);

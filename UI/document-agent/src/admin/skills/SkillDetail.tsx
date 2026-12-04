@@ -15,7 +15,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDateTime } from "../format";
 import { useApiResource } from "../useApiResource";
-import { activeVersionText, isBuiltin } from "./skillLabels";
+import { activateMessage, activeVersionText, isBuiltin } from "./skillLabels";
 import { SkillUploadDialog } from "./SkillUploadDialog";
 import { useSkill } from "./useSkills";
 import "../components/components.css";
@@ -24,7 +24,6 @@ import "./skills.css";
 
 type DetailTab = "versions" | "activity";
 
-const ACTIVATE_MESSAGE = "Su nombre, descripción y clase de datos pasan a ser los del skill. La clase de datos nunca baja.";
 
 /** /admin/skills/:id. :id may also be the skill's key (audit links): it redirects to the id.
  * Keyed by :id so another skill starts with fresh state. */
@@ -261,7 +260,7 @@ const SkillDetailPage = ({ id }: { id: string }) => {
       <ConfirmDialog
         open={confirmOpen}
         title={`¿Activar v${toActivate?.version ?? ""}?`}
-        message={ACTIVATE_MESSAGE}
+        message={activateMessage(builtin)}
         confirmLabel="Activar"
         busy={busy}
         onCancel={() => setConfirmOpen(false)}

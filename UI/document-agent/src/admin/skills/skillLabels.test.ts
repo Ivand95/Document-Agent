@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  activateMessage,
   activeVersionText,
   binarySize,
   checkSkillZip,
@@ -69,5 +70,13 @@ describe("checkSkillZip", () => {
     expect(checkSkillZip({ name: "skill.tar", size: 10 })).toBe("Elige un archivo .zip.");
     expect(checkSkillZip({ name: "skill.zip", size: 0 })).toBe("El archivo está vacío.");
     expect(checkSkillZip({ name: "skill.zip", size: 5 * 1024 * 1024 + 1 })).toBe("El zip supera 5 MB.");
+  });
+});
+
+describe("activateMessage", () => {
+  const base = "Su nombre, descripción y clase de datos pasan a ser los del skill. La clase de datos nunca baja.";
+  it("adds the built-in note only for built-in skills", () => {
+    expect(activateMessage(false)).toBe(base);
+    expect(activateMessage(true)).toBe(base + " Al actualizar la app se activará la versión incluida.");
   });
 });
