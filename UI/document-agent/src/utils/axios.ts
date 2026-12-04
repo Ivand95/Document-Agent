@@ -1,7 +1,7 @@
 import axios, { isAxiosError } from "axios";
 import { notifyPermissionsStale } from "./permissionEvents";
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL as string;
+export const BACKEND_URL = import.meta.env.VITE_BACKEND_URL as string;
 
 if (!BACKEND_URL) {
   console.error(
@@ -45,13 +45,12 @@ export const refreshSession = (token: string) =>
 export const logoutSession = (token: string) =>
   http.post("/auth/logout", null, bearer(token));
 
-/** First frame a chat socket must send once open: URLs end up in access logs, so the token never goes there. */
-export const wsAuthFrame = (token: string) => JSON.stringify({ type: "auth", token });
-
-// The caller sends wsAuthFrame on open and treats the socket as usable only after {"type":"ready"}
+// The caller sends authFrame (chat/chatProtocol.ts) on open and treats the socket as usable only after {"type":"ready"}
 export const documentAgentWebSocket = () => new WebSocket(`${WS_URL}/ws/chat`);
 
 export const audioAgentWebSocket = () => new WebSocket(`${WS_URL}/ws/chat/audio`);
+
+export const reportsAgentWebSocket = () => new WebSocket(`${WS_URL}/ws/chat/reports`);
 
 // ---- Permissions (RBAC). The UI only uses them to choose what to show; the API enforces them ----
 
@@ -63,6 +62,8 @@ export interface MyPermissions {
   admin_areas: string[];
   doc_categories: string[];
   capabilities: string[];
+  /** Features the user may use (e.g. "chat_attachments"); absent on older backends */
+  features?: string[];
 }
 
 export const getMyPermissions = (token: string, signal?: AbortSignal) =>

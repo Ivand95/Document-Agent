@@ -38,11 +38,9 @@ button {
   font-weight: 500;
   font-family: inherit;
   background-color: var(--app-button-bg);
+  color: var(--app-text);
   cursor: pointer;
   transition: border-color 0.25s;
-}
-button:hover {
-  border-color: #646cff;
 }
 button:focus,
 button:focus-visible {
@@ -55,10 +53,6 @@ button:focus-visible {
   --app-button-bg: #f9f9f9;
 
   color-scheme: light;
-}
-
-:root[data-theme='light'] a:hover {
-  color: #747bff;
 }
 
 /* ---- Chat / admin palette (shared: the admin panel is a separate chunk) ---- */

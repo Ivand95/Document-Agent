@@ -1,7 +1,7 @@
 /* ---- Layout ---- */
 .chat-dashboard {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   width: 100%;
   height: 100vh;
   max-height: 100dvh;
@@ -155,11 +155,13 @@
 
 /* ---- Main (messages + input) ---- */
 .chat-main {
+  position: relative;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  width: 60%;
+  width: 100%;
+  max-width: 820px;
   margin: 0 auto;
 }
 
@@ -459,6 +461,7 @@
 }
 
 .chat-input-inner {
+  display: flex;
   padding: 12px 16px;
   background: var(--chat-surface);
   border: 1px solid var(--chat-border);
@@ -548,9 +551,7 @@
   align-items: center;
   gap: 8px;
   padding: 8px 12px 8px 10px;
-  background: var(--chat-surface);
-  border: 1px solid var(--chat-border);
-  border-radius: 999px;
+  background: transparent;
   color: var(--chat-text);
   font-family: inherit;
   cursor: pointer;
@@ -559,15 +560,6 @@
     border-color 0.18s ease,
     box-shadow 0.18s ease,
     transform 0.15s ease;
-}
-
-.agent-selector-trigger:hover {
-  border-color: var(--chat-accent);
-}
-
-.agent-selector--open .agent-selector-trigger {
-  border-color: var(--chat-accent);
-  box-shadow: 0 0 0 3px rgba(95, 124, 58, 0.25);
 }
 
 .agent-selector-icon {
@@ -880,4 +872,515 @@
 .chat-limit .chat-limit-error {
   margin: 12px 0 0;
   color: #d9534f;
+}
+
+/* ---- Layout with the conversations sidebar ---- */
+.chat-column {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.chat-sidebar {
+  width: 260px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 12px;
+  background: var(--chat-surface);
+  border-right: 1px solid var(--chat-border);
+  overflow-y: auto;
+}
+
+.chat-drawer.MuiPaper-root {
+  background: var(--chat-surface);
+  color: var(--chat-text);
+}
+
+.chat-drawer .chat-sidebar {
+  width: 280px;
+  height: 100%;
+  border-right: none;
+}
+
+.chat-sidebar-agent {
+  margin: 0;
+  font-weight: 600;
+}
+
+.chat-sidebar-new {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-sidebar-count,
+.chat-sidebar-msg,
+.chat-sidebar-foot,
+.chat-sidebar-meta {
+  font-size: 0.8125rem;
+  color: var(--chat-text-muted);
+}
+
+.chat-sidebar-msg,
+.chat-sidebar-foot {
+  margin: 0;
+}
+
+.chat-sidebar-foot {
+  margin-top: auto;
+}
+
+.chat-sidebar-loading {
+  display: flex;
+  justify-content: center;
+  padding: 12px;
+}
+
+.chat-sidebar-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.chat-sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--chat-radius-sm);
+}
+
+.chat-sidebar-item:hover,
+.chat-sidebar-item--active {
+  background: var(--chat-hover);
+}
+
+.chat-sidebar-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-sidebar-open:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.chat-sidebar-title {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-sidebar-item--active .chat-sidebar-title {
+  font-weight: 600;
+}
+
+/* ---- Notices and warnings ---- */
+.chat-notices {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 12px 20px 0;
+  padding: 8px 12px;
+  border-left: 3px solid var(--chat-accent);
+  background: var(--chat-surface);
+  font-size: 0.875rem;
+}
+
+.chat-notices ul {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---- Refusal panels (share .chat-limit) and the delete dialog ---- */
+.chat-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.chat-dialog.MuiPaper-root {
+  background: var(--chat-surface-elevated);
+  color: var(--chat-text);
+}
+
+.chat-dialog-text {
+  margin: 0;
+  color: var(--chat-text-muted);
+}
+
+.chat-dialog-error {
+  margin: 12px 0 0;
+  color: #d9534f;
+}
+
+/* ---- Attachments ---- */
+.chat-column {
+  position: relative;
+}
+
+.chat-input-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.msg-used-files {
+  margin: 6px 0 0;
+  font-size: 0.8125rem;
+  color: var(--chat-text-muted);
+}
+
+.chat-drop-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--chat-bg) 85%, transparent);
+  pointer-events: none;
+}
+
+.chat-drop-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 32px 40px;
+  border: 2px dashed var(--chat-accent);
+  border-radius: var(--chat-radius);
+  text-align: center;
+}
+
+.chat-drop-box span {
+  font-size: 0.875rem;
+  color: var(--chat-text-muted);
+}
+
+/* ---- Reports: progress steps, unverified figures, tags, download ---- */
+.chat-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.chat-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-steps-done {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 24px;
+  font-size: 0.8125rem;
+  color: var(--chat-text-muted);
+}
+
+.msg-report {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.msg-unverified {
+  border-left: 3px solid var(--chat-accent);
+  padding: 4px 10px;
+  font-size: 0.875rem;
+}
+
+.msg-unverified summary {
+  cursor: pointer;
+}
+
+.msg-unverified ul {
+  margin: 6px 0 2px;
+  padding-left: 18px;
+}
+
+.msg-report-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.msg-report-tag {
+  padding: 1px 8px;
+  border: 1px solid var(--chat-border);
+  border-radius: 999px;
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.msg-report-file {
+  font-size: 0.875rem;
+  color: var(--chat-accent);
+}
+
+.msg-report-file--off {
+  color: var(--chat-text-muted);
+}
+
+/* ---- ➕ options menu: same look as the agent selector ---- */
+.chat-options.MuiIconButton-root {
+  width: 36px;
+  height: 36px;
+  color: var(--chat-text);
+  transition:
+    background 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.chat-options.MuiIconButton-root:hover,
+.chat-options--open.MuiIconButton-root {
+  background: var(--chat-hover);
+  border-color: var(--chat-accent);
+}
+
+.chat-options-icon {
+  transition: transform 0.2s ease;
+}
+
+/* The ➕ turns into an ✕ while the menu is open */
+.chat-options--open .chat-options-icon {
+  transform: rotate(45deg);
+}
+
+.chat-menu.MuiPaper-root {
+  min-width: 280px;
+  max-width: 360px;
+  margin-top: -8px;
+  background: var(--chat-surface-elevated);
+  color: var(--chat-text);
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius);
+  box-shadow: var(--chat-menu-shadow);
+}
+
+.chat-tools-menu.MuiPaper-root {
+  margin-top: 0;
+  margin-left: 8px;
+}
+
+.chat-menu .MuiList-root {
+  padding: 6px;
+}
+
+.chat-menu-option.MuiMenuItem-root {
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--chat-radius-sm);
+  white-space: normal;
+  transition: background 0.15s ease;
+}
+
+.chat-menu-option.MuiMenuItem-root + .chat-menu-option.MuiMenuItem-root {
+  margin-top: 2px;
+}
+
+.chat-menu-option.MuiMenuItem-root:hover,
+.chat-menu-option.MuiMenuItem-root.Mui-focusVisible {
+  background: var(--chat-hover);
+}
+
+.chat-menu-note.MuiMenuItem-root {
+  justify-content: center;
+  font-size: 0.8125rem;
+  color: var(--chat-text-muted);
+}
+
+.chat-menu-option-end {
+  color: var(--chat-text-muted);
+  flex-shrink: 0;
+}
+
+.chat-tool-initial {
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+/* The switch in the agent's accent color */
+.chat-tool-switch .MuiSwitch-switchBase.Mui-checked {
+  color: var(--chat-accent);
+}
+
+.chat-tool-switch .MuiSwitch-switchBase.Mui-checked + .MuiSwitch-track {
+  background-color: var(--chat-accent);
+  opacity: 0.5;
+}
+
+/* ---- Conversation files panel ---- */
+.chat-files {
+  width: 280px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  background: var(--chat-surface);
+  border-left: 1px solid var(--chat-border);
+  overflow-y: auto;
+  color: var(--chat-text);
+}
+
+.chat-files-popover.MuiPaper-root {
+  width: min(320px, calc(100vw - 32px));
+  max-height: 70vh;
+  background: var(--chat-surface);
+  color: var(--chat-text);
+}
+
+.chat-files-popover .chat-files {
+  width: auto;
+  border-left: none;
+}
+
+.chat-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-files-head h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.chat-files-section h3 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--chat-text-muted);
+}
+
+.chat-files-count {
+  font-weight: 400;
+}
+
+.chat-files-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.chat-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--chat-radius-sm);
+}
+
+.chat-file:hover {
+  background: var(--chat-hover);
+}
+
+.chat-file--pending {
+  border: 1px dashed var(--chat-border);
+}
+
+.chat-file--error {
+  border-color: #d9534f;
+  color: #d9534f;
+}
+
+.chat-file-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.chat-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+}
+
+.chat-file-meta {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.chat-file-meta--error {
+  color: #d9534f;
+}
+
+/* A fixed square that never shrinks: a squeezed box makes the rotating spinner wobble */
+.chat-file-spinner {
+  display: inline-flex;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+}
+
+.chat-file-warn {
+  color: var(--chat-accent);
+  cursor: help;
+}
+
+.chat-files-empty,
+.chat-files-error {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--chat-text-muted);
+}
+
+.chat-files-error {
+  margin-top: 8px;
+  color: #d9534f;
+}
+
+/* ---- Pending-files line above the text box ---- */
+.chat-pending-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 0.8125rem;
+  color: var(--chat-text-muted);
+}
+
+.chat-pending-note--error {
+  color: #d9534f;
+}
+
+.chat-link-button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--chat-accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }

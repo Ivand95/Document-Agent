@@ -1,710 +1,357 @@
-import ArrowDownward from "@mui/icons-material/ArrowDownward";
+// src/chat/chat.tsx
 import AutoAwesome from "@mui/icons-material/AutoAwesome";
-import Check from "@mui/icons-material/Check";
-import Description from "@mui/icons-material/Description";
-import GraphicEq from "@mui/icons-material/GraphicEq";
-import KeyboardArrowDown from "@mui/icons-material/KeyboardArrowDown";
-import Logout from "@mui/icons-material/Logout";
-import Settings from "@mui/icons-material/Settings";
-import Send from "@mui/icons-material/Send";
-import { Avatar, Button, CircularProgress, IconButton } from "@mui/material";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import Markdown from "react-markdown";
-import { useNavigate } from "react-router";
-import remarkGfm from "remark-gfm";
-import { ThemeToggle } from "../components/ThemeToggle";
-import { visibleAreas } from "../admin/areas";
-import { useMyPermissions } from "../utils/permissions";
+import MenuIcon from "@mui/icons-material/Menu";
+import ViewSidebarOutlined from "@mui/icons-material/ViewSidebarOutlined";
 import {
-  audioAgentWebSocket,
-  documentAgentWebSocket,
-  wsAuthFrame,
-  logoutSession,
-} from "../utils/axios";
+  Badge,
+  Drawer,
+  IconButton,
+  Popover,
+  useMediaQuery,
+} from "@mui/material";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router";
+import { visibleAreas } from "../admin/areas";
+import { ThemeToggle } from "../components/ThemeToggle";
+import type { Attachment } from "../utils/api/attachments";
 import type { SavedConversation } from "../utils/api/conversations";
+import { apiErrorMessage } from "../utils/apiError";
+import { logoutSession } from "../utils/axios";
+import { useMyPermissions } from "../utils/permissions";
+import { AGENTS, API_AGENT_IDS } from "./agents";
+import { acceptAttr } from "./attachmentRules";
+import { ChatOptionsMenu } from "./ChatOptionsMenu";
+import { chatContainer } from "./chatContainer";
+import type { AgentId, ApiAgentId, UserInfo } from "./chatTypes";
+import { Composer } from "./Composer";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
+import { ConversationFilesPanel } from "./ConversationFilesPanel";
 import { ConversationLimit } from "./ConversationLimit";
-import { socketClosedNotice, WS_STATUS_LABELS, type WsStatus } from "./socketStatus";
+import { NoticeBar, RefusalPanel } from "./ConversationNotice";
+import { ConversationSidebar } from "./ConversationSidebar";
+import {
+  FALLBACK_NOTICES,
+  initialTarget,
+  nextAfterLoss,
+  readStored,
+  sessionStore,
+  writeStored,
+} from "./conversationChoice";
+import { DropOverlay } from "./DropOverlay";
+import { filesBadgeCount, generatedFiles } from "./filesPanelRules";
+import { MessageList } from "./MessageList";
+import { PendingFilesNote } from "./PendingFilesNote";
+import { progressSteps } from "./reportRules";
+import { UserMenu } from "./UserMenu";
+import { useAttachments } from "./useAttachments";
+import { useChatSocket } from "./useChatSocket";
+import { useConversations } from "./useConversations";
+import { useFilesPanel } from "./useFilesPanel";
+import { blockFileDrops, useFileDrop } from "./useFileDrop";
+import { WelcomeScreen } from "./WelcomeScreen";
 import "./style.css";
 
-type MessageRole = "user" | "assistant";
-
-interface Message {
-  id: string;
-  role: MessageRole;
-  content: audioMessageContent | documentMessageContent;
-  timestamp: Date;
+/** Which conversation the chat shows. waiting: the tab had none, so the list decides (initialTarget). */
+interface Target {
+  seq: number;
+  agent: AgentId;
+  conversationId: string | null;
+  waiting: boolean;
 }
 
-interface audioMessageContent {
-  answer: string;
-  conversation_date: string;
-  employee_name: string;
-  extension: string;
-  summary: string;
-  tags: string;
-}
-
-interface documentMessageContent {
-  answer: string;
-  department_reference: string;
-  document_reference: string;
-  section_reference: string;
-  tags: string;
-}
-
-interface UserInfo {
-  access_token: string;
-  name: string;
-  email: string;
-  department: string;
-}
-
-type AgentId = "document" | "audio";
-
-/** Agent ids as the API names them in /me/permissions */
-const API_AGENT_IDS: Record<AgentId, string> = { document: "documents", audio: "audio" };
-
-interface AgentDef {
-  id: AgentId;
-  name: string;
-  title: string;
-  subtitle: string;
-  description: string;
-  hint: string;
-  suggestions: string[];
-  icon: React.ReactNode;
-  connect: () => WebSocket;
-}
-
-const AGENTS: AgentDef[] = [
-  {
-    id: "document",
-    name: "Document Agent",
-    title: "Document Agent",
-    subtitle: "Asistente inteligente de documentación",
-    description: "Consulta y analiza tus documentos",
-    hint: "Document Agent puede cometer errores. Verifica la información importante.",
-    suggestions: [
-      "Plan estratégico de la cooperativa",
-      "Funciones del equipo de trabajo",
-      "Valores de la cooperativa",
-    ],
-    icon: <Description sx={{ fontSize: 14 }} />,
-    connect: documentAgentWebSocket,
-  },
-  {
-    id: "audio",
-    name: "Llamadas",
-    title: "Llamadas",
-    subtitle: "Procesa y consulta transcripciones de audio",
-    description: "Trabaja con grabaciones y transcripciones",
-    hint: "Llamadas puede cometer errores. Verifica la información importante.",
-    suggestions: [
-      "Resumen de la última reunión",
-      "¿Qué decisiones se tomaron?",
-      "Temas pendientes de seguimiento",
-    ],
-    icon: <GraphicEq sx={{ fontSize: 14 }} />,
-    connect: audioAgentWebSocket,
-  },
-];
-
-// ---- UserMenu ----
-
-const UserMenu = ({
-  userInfo,
-  onLogout,
-  onOpenAdmin,
-  showAdmin,
-}: {
-  userInfo: UserInfo;
-  onLogout: () => void;
-  onOpenAdmin: () => void;
-  showAdmin: boolean;
-}) => {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        setOpen(false);
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [open]);
-
-  return (
-    <div className="chat-header-user" ref={ref}>
-      <IconButton
-        size="small"
-        aria-label="Abrir menú de usuario"
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Avatar sx={{ fontSize: 28, color: "var(--chat-text)" }} />
-      </IconButton>
-      {open && (
-        <div className="chat-header-user-info">
-          <div className="chat-header-user-info-header">
-            <Avatar
-              sx={{
-                width: 40,
-                height: 40,
-                fontSize: "1rem",
-                fontWeight: 600,
-                bgcolor: "var(--chat-accent)",
-                color: "var(--chat-text)",
-              }}
-            >
-              {userInfo.name?.charAt(0).toUpperCase()}
-            </Avatar>
-            <div className="chat-header-user-info-content">
-              <p className="chat-header-user-info-name">{userInfo.name}</p>
-              <p className="chat-header-user-info-email">{userInfo.email}</p>
-              <p className="chat-header-user-info-department">
-                {userInfo.department}
-              </p>
-            </div>
-          </div>
-          <div className="chat-header-user-info-footer">
-            {showAdmin && (
-              <Button
-                onClick={onOpenAdmin}
-                size="small"
-                aria-label="Abrir administración"
-                variant="text"
-                fullWidth
-                sx={{
-                  justifyContent: "flex-start",
-                  gap: 1,
-                  color: "var(--chat-text-muted)",
-                  "&:hover": { bgcolor: "var(--chat-hover)", color: "var(--chat-text)" },
-                }}
-                startIcon={<Settings sx={{ fontSize: 18 }} />}
-              >
-                Administración
-              </Button>
-            )}
-            <Button
-              onClick={onLogout}
-              size="small"
-              aria-label="Cerrar sesión"
-              variant="text"
-              fullWidth
-              sx={{
-                justifyContent: "flex-start",
-                gap: 1,
-                color: "var(--chat-text-muted)",
-                "&:hover": {
-                  bgcolor: "var(--chat-hover)",
-                  color: "var(--chat-text)",
-                },
-              }}
-              startIcon={<Logout sx={{ fontSize: 18 }} />}
-            >
-              Cerrar sesión
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
-  );
-};
-
-// ---- WelcomeScreen ----
-
-const WelcomeScreen = ({
-  agent,
-  onSuggestion,
-}: {
-  agent: AgentDef;
-  onSuggestion: (text: string) => void;
-}) => (
-  <div className="chat-welcome">
-    <div className="chat-welcome-icon">
-      <AutoAwesome sx={{ fontSize: 28 }} />
-    </div>
-    <h2>¿En qué puedo ayudarte?</h2>
-    <p>{agent.description}</p>
-    <div className="chat-welcome-suggestions">
-      {agent.suggestions.map((s) => (
-        <button
-          key={s}
-          type="button"
-          className="suggestion-chip"
-          onClick={() => onSuggestion(s)}
-        >
-          {s}
-        </button>
-      ))}
-    </div>
-  </div>
-);
-
-// ---- AgentSelector ----
-
-const AgentSelector = ({
-  agents,
-  currentAgentId,
-  wsStatus,
-  onSelect,
-}: {
-  agents: AgentDef[];
-  currentAgentId: AgentId;
-  wsStatus: WsStatus;
-  onSelect: (id: AgentId) => void;
-}) => {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-  const current = agents.find((a) => a.id === currentAgentId) ?? agents[0];
-
-  useEffect(() => {
-    if (!open) return;
-    const handleClick = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node))
-        setOpen(false);
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", handleClick);
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleClick);
-      document.removeEventListener("keydown", handleKey);
-    };
-  }, [open]);
-
-  const handleSelect = (id: AgentId) => {
-    setOpen(false);
-    onSelect(id);
+const startTarget = (
+  seq: number,
+  agent: AgentId,
+  storedId: string | null,
+): Target => {
+  const choice = initialTarget(storedId, undefined);
+  return {
+    seq,
+    agent,
+    conversationId: choice.conversationId,
+    waiting: choice.waitForList,
   };
-
-  return (
-    <div
-      className={`agent-selector ${open ? "agent-selector--open" : ""}`}
-      ref={ref}
-    >
-      <button
-        type="button"
-        className="agent-selector-trigger"
-        onClick={() => setOpen((v) => !v)}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-        aria-label="Seleccionar agente"
-      >
-        <span className="agent-selector-icon" aria-hidden>
-          {current.icon}
-        </span>
-        <span className="agent-selector-text">
-          <span className="agent-selector-name">{current.name}</span>
-          <span
-            className={`agent-selector-status ${
-              wsStatus === "online"
-                ? "agent-selector-status--online"
-                : "agent-selector-status--offline"
-            }`}
-          >
-            <span className="agent-selector-dot" aria-hidden />
-            {WS_STATUS_LABELS[wsStatus]}
-          </span>
-        </span>
-        <KeyboardArrowDown
-          className={`agent-selector-chevron ${open ? "agent-selector-chevron--open" : ""}`}
-          sx={{ fontSize: 20 }}
-        />
-      </button>
-
-      {open && (
-        <ul className="agent-selector-menu" role="listbox">
-          {agents.map((a) => {
-            const selected = a.id === currentAgentId;
-            return (
-              <li
-                key={a.id}
-                role="option"
-                aria-selected={selected}
-                className={`agent-selector-option ${selected ? "agent-selector-option--selected" : ""}`}
-                onClick={() => handleSelect(a.id)}
-              >
-                <span className="agent-selector-option-icon" aria-hidden>
-                  {a.icon}
-                </span>
-                <span className="agent-selector-option-text">
-                  <span className="agent-selector-option-name">{a.name}</span>
-                  <span className="agent-selector-option-desc">
-                    {a.description}
-                  </span>
-                </span>
-                {selected && (
-                  <Check
-                    className="agent-selector-option-check"
-                    sx={{ fontSize: 18 }}
-                  />
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-    </div>
-  );
 };
 
-// ---- MessageReferences ----
+const CONVERSATIONS_NAV_ID = "chat-conversations";
+const FILES_PANEL_ID = "chat-files-panel";
 
-const isDocumentContent = (
-  c: Message["content"],
-): c is documentMessageContent => "document_reference" in c;
-
-const isAudioContent = (c: Message["content"]): c is audioMessageContent =>
-  "employee_name" in c;
-
-const RefRow = ({ label, value }: { label: string; value: string }) => (
-  <div className="msg-refs-row">
-    <span className="msg-refs-label">{label}</span>
-    <span className="msg-refs-value">{value}</span>
-  </div>
-);
-
-const MessageReferences = ({ content }: { content: Message["content"] }) => {
-  const [open, setOpen] = useState(false);
-
-  const hasRefs =
-    content.tags ||
-    (isDocumentContent(content)
-      ? content.document_reference ||
-        content.section_reference ||
-        content.department_reference
-      : content.employee_name || content.conversation_date || content.summary);
-
-  if (!hasRefs) return null;
-  console.log(content);
-  const tags = (() => {
-    if (!content.tags) return [];
-    if (Array.isArray(content.tags)) {
-      return content.tags
-        .map((t) => (typeof t === "string" ? t.trim() : t))
-        .filter(Boolean);
-    }
-    if (typeof content.tags === "string") {
-      return content.tags
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean);
-    }
-    return [];
-  })();
-
-  return (
-    <div className="msg-refs">
-      <button
-        type="button"
-        className="msg-refs-toggle"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        <span>Referencias</span>
-        <KeyboardArrowDown
-          className={`msg-refs-chevron ${open ? "msg-refs-chevron--open" : ""}`}
-          sx={{ fontSize: 14 }}
-        />
-      </button>
-
-      {open && (
-        <div className="msg-refs-body">
-          {isDocumentContent(content) && (
-            <>
-              {content.document_reference && (
-                <RefRow label="Documento" value={content.document_reference} />
-              )}
-              {content.section_reference && (
-                <RefRow label="Sección" value={content.section_reference} />
-              )}
-              {content.department_reference && (
-                <RefRow
-                  label="Departamento"
-                  value={content.department_reference}
-                />
-              )}
-            </>
-          )}
-
-          {isAudioContent(content) && (
-            <>
-              {content.employee_name && (
-                <RefRow label="Empleado" value={content.employee_name} />
-              )}
-              {content.conversation_date && (
-                <RefRow label="Fecha" value={content.conversation_date} />
-              )}
-              {content.extension && (
-                <RefRow label="Extensión" value={content.extension} />
-              )}
-              {content.summary && (
-                <div className="msg-refs-summary">
-                  <span className="msg-refs-label">Resumen</span>
-                  <p className="msg-refs-summary-text">{content.summary}</p>
-                </div>
-              )}
-            </>
-          )}
-
-          {tags.length > 0 && (
-            <div className="msg-refs-tags">
-              {tags.map((tag) => (
-                <span key={tag} className="msg-ref-tag">
-                  {tag}
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
-
-// ---- MessageBubble ----
-
-const MessageBubble = ({ msg }: { msg: Message }) => (
-  <div
-    className={`chat-message chat-message--${msg.role}`}
-    role="article"
-    aria-label={msg.role === "user" ? "Tu mensaje" : "Respuesta del agente"}
-  >
-    {msg.role === "assistant" && (
-      <div className="chat-message-avatar" aria-hidden>
-        <AutoAwesome sx={{ fontSize: 28 }} />
-      </div>
-    )}
-    <div className="chat-message-bubble">
-      <div className="chat-message-content">
-        <Markdown
-          remarkPlugins={[remarkGfm]}
-          // Model output is untrusted: an image loads (and can leak data) on its own, so none is rendered,
-          // and links show only their text
-          disallowedElements={["img"]}
-          components={{ a: ({ children }) => <>{children}</> }}
-        >
-          {msg.content.answer}
-        </Markdown>
-      </div>
-      {msg.role === "assistant" && <MessageReferences content={msg.content} />}
-      <time
-        className="chat-message-time"
-        dateTime={msg.timestamp.toISOString()}
-      >
-        {msg.timestamp.toLocaleTimeString("es-ES", {
-          hour: "2-digit",
-          minute: "2-digit",
-        })}
-      </time>
-    </div>
-  </div>
-);
-
-// ---- Chat ----
+type Deletable = Pick<SavedConversation, "id" | "title">;
 
 export const Chat = (props: {
   userInfo: UserInfo;
   setUserInfo: (userInfo: UserInfo) => void;
 }) => {
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [input, setInput] = useState("");
-  const [showScrollDown, setShowScrollDown] = useState(false);
-  const messagesContainerRef = useRef<HTMLDivElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [thinking, setThinking] = useState(false);
   const navigate = useNavigate();
-  const [wsStatus, setWsStatus] = useState<WsStatus>("connecting");
-  const wsConnected = wsStatus === "online";
-  const wsRef = useRef<WebSocket | null>(null);
-  const tokenRef = useRef(props.userInfo.access_token);
-  const [agentId, setAgentId] = useState<AgentId>("document");
-  // The server refused a new conversation: the user's saved ones, to delete one (null: not refused)
-  const [limit, setLimit] = useState<SavedConversation[] | null>(null);
-  // Bumped to open a new connection (after deleting a conversation)
-  const [connection, setConnection] = useState(0);
-  const { permissions } = useMyPermissions(props.userInfo.access_token);
+  const token = props.userInfo.access_token;
+  const { permissions } = useMyPermissions(token);
   // Only the agents RBAC allows (the documents agent until permissions load); the server checks again
   const agents = useMemo(
-    () => AGENTS.filter((a) => a.id === "document" || permissions?.agents.includes(API_AGENT_IDS[a.id])),
+    () =>
+      AGENTS.filter(
+        (a) =>
+          a.id === "document" ||
+          permissions?.agents.includes(API_AGENT_IDS[a.id]),
+      ),
     [permissions],
   );
+  // noSsr: phones get the drawer on the first render instead of flashing the inline sidebar
+  const isMobile = useMediaQuery("(max-width:767px)", { noSsr: true });
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [input, setInput] = useState("");
+  // Shown when the chat moved to another conversation by itself
+  const [notice, setNotice] = useState<string | null>(null);
+  // The target whose server warnings were dismissed
+  const [dismissedSeq, setDismissedSeq] = useState<number | null>(null);
+  const [toDelete, setToDelete] = useState<Deletable | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  // This tab's conversation per agent: mirrors sessionStorage so rendering stays pure
+  const [stored, setStored] = useState<Record<ApiAgentId, string | null>>(
+    () => ({
+      documents: readStored(sessionStore(), "documents"),
+      audio: readStored(sessionStore(), "audio"),
+      reports: readStored(sessionStore(), "reports"),
+    }),
+  );
+  const [target, setTarget] = useState<Target>(() =>
+    startTarget(0, "document", readStored(sessionStore(), "documents")),
+  );
+  // A conversation the user is deleting: its socket close (4002) is expected, not news
+  const deletingId = useRef<string | null>(null);
+  // Timers waiting for that 4002 (cleared on unmount)
+  const deleteTimers = useRef(new Set<ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const timers = deleteTimers.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
 
-  // An admin may revoke the agent in use: fall back to the documents agent instead of staying on it.
-  // Adjusted during render (not in an effect) so the stale agent never renders or connects.
-  if (!agents.some((a) => a.id === agentId)) {
-    setMessages([]);
-    setThinking(false);
-    setWsStatus("connecting");
-    setLimit(null);
-    setAgentId("document");
+  const apiAgent = API_AGENT_IDS[target.agent];
+  const currentAgent = AGENTS.find((a) => a.id === target.agent) ?? AGENTS[0];
+  const conversations = useConversations(token, apiAgent);
+  // Files: documents agent only, with the chat_attachments feature (the server checks every upload too)
+  const canAttach =
+    target.agent === "document" &&
+    !!permissions?.features?.includes("chat_attachments");
+  const attachments = useAttachments(token, target.seq, canAttach);
+
+  // An admin may revoke the agent in use: fall back to the documents agent (adjusted during render)
+  if (!agents.some((a) => a.id === target.agent)) {
+    setNotice(null);
+    setTarget(startTarget(target.seq + 1, "document", stored.documents));
+  } else if (target.waiting && (conversations.data || conversations.error)) {
+    // The tab had no conversation: once the list is here, open the most recent one (or a new one).
+    // else-if: after a fallback this render's list is the revoked agent's, and spreading the stale target would undo it
+    const choice = initialTarget(null, conversations.data?.conversations ?? []);
+    setTarget({
+      ...target,
+      seq: target.seq + 1,
+      conversationId: choice.conversationId,
+      waiting: false,
+    });
   }
 
-  const currentAgent = useMemo(
-    () => AGENTS.find((a) => a.id === agentId) ?? AGENTS[0],
-    [agentId],
+  const remember = (agent: ApiAgentId, id: string | null) => {
+    writeStored(sessionStore(), agent, id);
+    setStored((s) => (s[agent] === id ? s : { ...s, [agent]: id }));
+  };
+
+  /** Connects to that conversation (null: a new one) */
+  const open = (conversationId: string | null, keepNotice = false) => {
+    if (!keepNotice) setNotice(null);
+    setDrawerOpen(false);
+    setTarget((t) => ({
+      seq: t.seq + 1,
+      agent: t.agent,
+      conversationId,
+      waiting: false,
+    }));
+  };
+
+  // The backend doesn't save conversations (saved: false)
+  const unsaved = conversations.data?.saved === false;
+  // The last list loaded: the fallback when a reload fails
+  const lastList = conversations.data?.conversations ?? [];
+
+  /** For async results: opens it only if the chat still shows target `seq` (the user may have moved on meanwhile) */
+  const moveOn = (seq: number, conversationId: string | null) =>
+    setTarget((t) =>
+      t.seq === seq
+        ? { seq: t.seq + 1, agent: t.agent, conversationId, waiting: false }
+        : t,
+    );
+
+  const socket = useChatSocket(
+    currentAgent,
+    token,
+    target.waiting
+      ? null
+      : { seq: target.seq, conversationId: target.conversationId },
+    {
+      onReady: (id, hasHistory) => {
+        // A new conversation exists only after its first answer: remembering it earlier would reopen nothing.
+        // Nor when the backend saves nothing: the next visit would only find it gone.
+        if (!unsaved && (hasHistory || target.conversationId))
+          remember(apiAgent, id);
+      },
+      onAnswer: (id) => {
+        attachments.settle();
+        if (id && !unsaved) remember(apiAgent, id);
+        void conversations.reload();
+      },
+      onMessageError: () => attachments.restore(),
+      onLost: (code, lostId) => {
+        const own = lostId !== null && deletingId.current === lostId;
+        // Consumed: a later conversation_not_found for that id is news again
+        if (own) deletingId.current = null;
+        // One that was never saved (e.g. a new one reconnected before any answer) is not news either
+        const known =
+          lostId !== null &&
+          (stored[apiAgent] === lostId ||
+            lastList.some((c) => c.id === lostId));
+        const seq = target.seq;
+        const fallback = lastList;
+        remember(apiAgent, null);
+        setNotice(own || !known ? null : (FALLBACK_NOTICES[code] ?? null));
+        void conversations
+          .reload()
+          .then((list) => moveOn(seq, nextAfterLoss(list ?? fallback, lostId)));
+      },
+    },
   );
 
-  useEffect(() => {
-    const agent = AGENTS.find((a) => a.id === agentId) ?? AGENTS[0];
-    const ws = agent.connect();
-    wsRef.current = ws;
+  /** The conversation on screen: the server's id once ready, else the one asked for */
+  const openId = socket.conversationId ?? target.conversationId;
+  const refusal = socket.refusal;
+  const files = socket.attachments;
+  // The files panel: documents (with the feature, or with files to remove) and reports (generated files)
+  const generated = generatedFiles(socket.messages);
+  const filesMode: "attachments" | "generated" | null =
+    target.agent === "reports"
+      ? "generated"
+      : target.agent === "document" && (canAttach || files.length > 0)
+        ? "attachments"
+        : null;
+  const filesPanel = useFilesPanel(filesMode && `${target.seq}:${filesMode}`);
+  const badge = filesBadgeCount(
+    files.length,
+    attachments.pending,
+    filesMode === "generated" ? generated.length : 0,
+  );
+  const fileCount =
+    files.length +
+    attachments.pending.filter((p) => p.status !== "error").length;
+  const addFiles = (list: File[]) => attachments.add(list, files);
+  // Attaching (➕ menu and paste): documents agent with the feature
+  const attach = canAttach
+    ? {
+        accept: acceptAttr(attachments.limits),
+        canAdd: fileCount < attachments.limits.max_per_conversation,
+        max: attachments.limits.max_per_conversation,
+        onFiles: addFiles,
+      }
+    : undefined;
 
-    // Errors arrive as plain text; show them like any other answer
-    const errorContent = (text: string) =>
-      ({
-        answer: text,
-        department_reference: "",
-        document_reference: "",
-        section_reference: "",
-        tags: "",
-      }) as documentMessageContent;
-    const addAssistantMessage = (content: Message["content"]) =>
-      setMessages((prev) => [
-        ...prev,
-        { id: crypto.randomUUID(), role: "assistant", content, timestamp: new Date() },
-      ]);
+  /** Sends the question with the ready files; they go back to pending if it couldn't be sent */
+  const sendQuestion = (text: string) => {
+    const ids = attachments.markSent();
+    if (socket.send(text, ids)) return true;
+    attachments.restore();
+    return false;
+  };
 
-    // Whether the server answered "ready", and whether its last frame was an error (a refusal is
-    // explained by an error frame right before the close)
-    let ready = false;
-    let explained = false;
+  const removeConversationFile = async (file: Attachment) => {
+    if (await attachments.removeFile(file.id)) socket.forgetAttachment(file.id);
+  };
+  const filesPanelContent = filesMode && (
+    <ConversationFilesPanel
+      id={FILES_PANEL_ID}
+      mode={filesMode}
+      files={files}
+      pending={attachments.pending}
+      max={attachments.limits.max_per_conversation}
+      removeError={attachments.removeError}
+      disabled={socket.thinking}
+      canAttach={canAttach}
+      generated={generated}
+      onRemoveFile={(file) => void removeConversationFile(file)}
+      onRemovePending={attachments.removePending}
+      onClose={filesPanel.hide}
+    />
+  );
+  const title =
+    conversations.data?.conversations.find((c) => c.id === openId)?.title ||
+    currentAgent.title;
 
-    // Authenticate with the first frame (never in the URL); usable only once the server answers "ready"
-    ws.onopen = () => ws.send(wsAuthFrame(tokenRef.current));
-    ws.onclose = (event: CloseEvent) => {
-      setWsStatus("closed");
-      setThinking(false);
-      const notice = socketClosedNotice({ ready, explained, code: event.code });
-      if (notice) addAssistantMessage(errorContent(notice));
-    };
-    ws.onerror = (error: Event) => {
-      console.error("WebSocket error", error);
-    };
-    ws.onmessage = (event: MessageEvent) => {
-      const data = JSON.parse(event.data);
-      explained = data.type === "error";
-      if (data.type === "ready") {
-        ready = true;
-        setWsStatus("online");
+  const selectAgent = (next: AgentId) => {
+    if (next === target.agent) return;
+    setNotice(null);
+    setDrawerOpen(false);
+    setTarget((t) => startTarget(t.seq + 1, next, stored[API_AGENT_IDS[next]]));
+  };
+
+  const startNew = () => {
+    remember(apiAgent, null);
+    open(null);
+  };
+
+  const openConversation = (id: string) => {
+    if (id === openId && socket.status === "online") {
+      setDrawerOpen(false);
+      return;
+    }
+    open(id);
+  };
+
+  const askDelete = (conversation: Deletable) => {
+    setDeleteError(null);
+    setToDelete(conversation);
+  };
+
+  const confirmDelete = async () => {
+    if (!toDelete) return;
+    const id = toDelete.id;
+    const seq = target.seq;
+    const fallback = lastList;
+    setDeleting(true);
+    setDeleteError(null);
+    deletingId.current = id;
+    try {
+      const list = (await conversations.remove(id)) ?? fallback;
+      setToDelete(null);
+      if (stored[apiAgent] === id) remember(apiAgent, null);
+      // The limit panel was up: a slot is free now, start the new conversation it refused
+      if (socket.refusal?.action === "limit") {
+        deletingId.current = null;
+        moveOn(seq, null);
         return;
       }
-      if (data.type === "error" && data.code === "conversation_limit") {
-        setLimit(Array.isArray(data.conversations) ? data.conversations : []);
+      if (id === openId && socket.status === "online") {
+        // The server closes it with 4002 and onLost moves on (and clears deletingId). If that never
+        // comes (another worker, a dying socket), move on anyway.
+        const timer = setTimeout(() => {
+          deleteTimers.current.delete(timer);
+          if (deletingId.current !== id) return;
+          deletingId.current = null;
+          moveOn(seq, nextAfterLoss(list, id));
+        }, 2000);
+        deleteTimers.current.add(timer);
         return;
       }
-      if (data.type === "answer" || data.type === "error") {
-        addAssistantMessage(data.type === "error" ? errorContent(String(data.content)) : data.content);
-        setThinking(false);
-      }
-    };
-
-    return () => {
-      ws.onopen = null;
-      ws.onclose = null;
-      ws.onerror = null;
-      ws.onmessage = null;
-      if (
-        ws.readyState === WebSocket.OPEN ||
-        ws.readyState === WebSocket.CONNECTING
-      ) {
-        ws.close();
-      }
-      if (wsRef.current === ws) wsRef.current = null;
-    };
-  }, [agentId, connection]);
-
-  // A renewed token reaches the open connection without reconnecting (that would reset the conversation)
-  useEffect(() => {
-    tokenRef.current = props.userInfo.access_token;
-    const ws = wsRef.current;
-    if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(wsAuthFrame(props.userInfo.access_token));
-    }
-  }, [props.userInfo.access_token]);
-
-  // The smooth scroll fires scroll events: handleMessagesScroll hides the button when it reaches the bottom
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
-  useLayoutEffect(() => {
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto";
-      textareaRef.current.style.height = `${Math.max(textareaRef.current.scrollHeight, 16)}px`;
-    }
-  }, [input]);
-
-  const handleSelectAgent = (next: AgentId) => {
-    if (next === agentId) return;
-    setMessages([]);
-    setThinking(false);
-    setWsStatus("connecting");
-    setShowScrollDown(false);
-    setLimit(null);
-    setAgentId(next);
-  };
-
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-    setShowScrollDown(false);
-  };
-
-  const handleMessagesScroll = () => {
-    const el = messagesContainerRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 8;
-    setShowScrollDown(!atBottom);
-  };
-
-  const submitMessage = () => {
-    const trimmed = input.trim();
-    if (!trimmed) return;
-    if (!wsConnected || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: crypto.randomUUID(),
-        role: "user",
-        content: {
-          answer: trimmed,
-          department_reference: "",
-          document_reference: "",
-          section_reference: "",
-          tags: "",
-        },
-        timestamp: new Date(),
-      },
-    ]);
-    wsRef.current.send(trimmed);
-    setInput("");
-    textareaRef.current?.focus();
-    setThinking(true);
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !thinking) {
-      e.preventDefault();
-      submitMessage();
+      // No 4002 will come: another conversation, or a socket that is closed (or not ready yet)
+      deletingId.current = null;
+      if (id === openId) moveOn(seq, nextAfterLoss(list, id));
+    } catch (e) {
+      deletingId.current = null;
+      setDeleteError(apiErrorMessage(e));
+    } finally {
+      setDeleting(false);
     }
   };
 
   const handleLogout = () => {
     // Revoke the token on the server; the local sign-out must not depend on it
-    logoutSession(props.userInfo.access_token).catch(() => {});
+    logoutSession(token).catch(() => {});
     navigate("/", { replace: true });
     props.setUserInfo({
       access_token: "",
@@ -714,139 +361,217 @@ export const Chat = (props: {
     });
   };
 
+  const panelSeq = target.seq;
+  const panel = !refusal ? null : refusal.action === "limit" ? (
+    <ConversationLimit
+      token={token}
+      conversations={refusal.conversations}
+      onDeleted={() => {
+        void conversations.reload();
+        // The delete is async: the user may have switched agent meanwhile
+        moveOn(panelSeq, null);
+      }}
+    />
+  ) : (
+    <RefusalPanel
+      refusal={refusal}
+      onNew={startNew}
+      onDelete={() => {
+        if (!openId) return;
+        askDelete(
+          conversations.data?.conversations.find((c) => c.id === openId) ?? {
+            id: openId,
+            title: "",
+          },
+        );
+      }}
+      onReopen={() => open(openId)}
+    />
+  );
+
+  const drop = useFileDrop(
+    canAttach && !panel && socket.status === "online" && !socket.thinking,
+    addFiles,
+  );
+
+  const notices = [
+    ...(notice ? [notice] : []),
+    ...(dismissedSeq === target.seq ? [] : socket.warnings),
+  ];
+
+  const sidebar = (
+    <ConversationSidebar
+      id={CONVERSATIONS_NAV_ID}
+      agentName={currentAgent.name}
+      list={conversations.data}
+      error={conversations.error}
+      currentId={openId}
+      disabled={socket.thinking}
+      onNew={startNew}
+      onOpen={openConversation}
+      onDelete={askDelete}
+      onRetry={() => void conversations.reload()}
+    />
+  );
+
   return (
-    <div className="chat-dashboard">
-      <header className="chat-header">
-        <div className="chat-header-inner">
-          <div className="chat-header-icon">
-            <AutoAwesome sx={{ fontSize: 28 }} />
-          </div>
-          <div>
-            <h1 className="chat-title">{currentAgent.title}</h1>
-            <p className="chat-subtitle">{currentAgent.subtitle}</p>
-          </div>
-        </div>
-        <div className="chat-header-actions">
-          <ThemeToggle />
-          <UserMenu
-            userInfo={props.userInfo}
-            onLogout={handleLogout}
-            onOpenAdmin={() => navigate("/admin")}
-            showAdmin={!!permissions && visibleAreas(permissions.admin_areas).length > 0}
-          />
-        </div>
-      </header>
-
-      <main className="chat-main">
-        <div
-          ref={messagesContainerRef}
-          className="chat-messages"
-          onScroll={handleMessagesScroll}
+    <div className="chat-dashboard" {...blockFileDrops}>
+      {isMobile ? (
+        <Drawer
+          open={drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          keepMounted
+          container={chatContainer}
+          slotProps={{ paper: { className: "chat-drawer" } }}
         >
-          {limit ? (
-            <ConversationLimit
-              token={props.userInfo.access_token}
-              conversations={limit}
-              onDeleted={() => {
-                setLimit(null);
-                setWsStatus("connecting");
-                setConnection((n) => n + 1);
-              }}
-            />
-          ) : messages.length === 0 ? (
-            <WelcomeScreen agent={currentAgent} onSuggestion={setInput} />
-          ) : (
-            <>
-              {messages.map((msg) => (
-                <MessageBubble key={msg.id} msg={msg} />
-              ))}
-
-              {thinking && (
-                <div
-                  className="chat-message chat-message--assistant"
-                  role="status"
-                  aria-label="El agente está pensando"
-                >
-                  <div className="chat-message-avatar" aria-hidden>
-                    <AutoAwesome sx={{ fontSize: 28 }} />
-                  </div>
-                  <div className="chat-message-bubble chat-message-bubble--thinking">
-                    <CircularProgress
-                      size={18}
-                      sx={{ color: "var(--chat-text)" }}
-                    />
-                    <span className="chat-message-thinking-text">
-                      Analizando…
-                    </span>
-                  </div>
-                </div>
-              )}
-
-              <div
-                ref={messagesEndRef}
-                className="chat-messages-anchor"
-                aria-hidden
-              />
-            </>
-          )}
-        </div>
-
-        {showScrollDown && messages.length > 0 && (
-          <IconButton
-            className="chat-arrow-down"
-            color="inherit"
-            onClick={scrollToBottom}
-            size="small"
-          >
-            <ArrowDownward fontSize="small" />
-          </IconButton>
+          {sidebar}
+        </Drawer>
+      ) : (
+        sidebar
+      )}
+      <div className="chat-column" {...drop.bind}>
+        {drop.dragging && (
+          <DropOverlay maxBytes={attachments.limits.max_bytes} />
         )}
-
-        <form
-          className="chat-input-wrap"
-          onSubmit={(e) => {
-            e.preventDefault();
-            submitMessage();
-          }}
-        >
-          <div className="chat-input-inner">
-            <textarea
-              ref={textareaRef}
-              className="chat-input"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="Escribe tu mensaje… (Enter para enviar, Shift+Enter para nueva línea)"
-              aria-label="Mensaje"
-              style={{ minHeight: "16px", resize: "none" }}
-            />
-            <div className="options-container">
-              <AgentSelector
-                agents={agents}
-                currentAgentId={agentId}
-                wsStatus={wsStatus}
-                onSelect={handleSelectAgent}
-              />
-              <button
-                type="submit"
-                className="chat-send"
-                disabled={!input.trim() || thinking || !wsConnected}
-                aria-label="Enviar mensaje"
+        <header className="chat-header">
+          <div className="chat-header-inner">
+            {isMobile && (
+              <IconButton
+                aria-label="Abrir conversaciones"
+                aria-expanded={drawerOpen}
+                aria-controls={CONVERSATIONS_NAV_ID}
+                onClick={() => setDrawerOpen(true)}
+                sx={{ color: "var(--chat-text)" }}
               >
-                {thinking ? (
-                  <CircularProgress
-                    size={20}
-                    sx={{ color: "var(--chat-text)" }}
-                  />
-                ) : (
-                  <Send sx={{ fontSize: 20 }} />
-                )}
-              </button>
+                <MenuIcon />
+              </IconButton>
+            )}
+            <div className="chat-header-icon">
+              <AutoAwesome sx={{ fontSize: 28 }} />
+            </div>
+            <div>
+              <h1 className="chat-title">{title}</h1>
+              <p className="chat-subtitle">{currentAgent.subtitle}</p>
             </div>
           </div>
-          <p className="chat-input-hint">{currentAgent.hint}</p>
-        </form>
-      </main>
+          <div className="chat-header-actions">
+            {filesMode && (
+              <IconButton
+                ref={filesPanel.anchorRef}
+                aria-label={
+                  filesPanel.open
+                    ? "Ocultar archivos de la conversación"
+                    : "Mostrar archivos de la conversación"
+                }
+                aria-expanded={filesPanel.open}
+                aria-controls={FILES_PANEL_ID}
+                onClick={filesPanel.toggle}
+                sx={{ color: "var(--chat-text)" }}
+              >
+                <Badge
+                  badgeContent={badge}
+                  color="primary"
+                  invisible={badge === 0}
+                >
+                  <ViewSidebarOutlined />
+                </Badge>
+              </IconButton>
+            )}
+            <ThemeToggle />
+            <UserMenu
+              userInfo={props.userInfo}
+              onLogout={handleLogout}
+              onOpenAdmin={() => navigate("/admin")}
+              showAdmin={
+                !!permissions &&
+                visibleAreas(permissions.admin_areas).length > 0
+              }
+            />
+          </div>
+        </header>
+
+        <main className="chat-main">
+          <NoticeBar
+            messages={notices}
+            onDismiss={() => {
+              setNotice(null);
+              setDismissedSeq(target.seq);
+            }}
+          />
+          <MessageList
+            key={target.seq}
+            messages={panel ? [] : socket.messages}
+            thinking={socket.thinking}
+            steps={progressSteps(socket.progress)}
+            empty={
+              panel ?? (
+                <WelcomeScreen agent={currentAgent} onSuggestion={setInput} />
+              )
+            }
+          />
+          <Composer
+            input={input}
+            onInput={setInput}
+            onSend={sendQuestion}
+            thinking={socket.thinking}
+            status={socket.status}
+            locked={panel !== null}
+            agents={agents}
+            agentId={target.agent}
+            onSelectAgent={selectAgent}
+            uploading={attachments.uploading}
+            attach={attach}
+            note={
+              canAttach ? (
+                <PendingFilesNote
+                  pending={attachments.pending}
+                  onShow={filesPanel.show}
+                />
+              ) : undefined
+            }
+            options={
+              <ChatOptionsMenu
+                disabled={panel !== null || socket.status !== "online"}
+                busy={socket.thinking}
+                attach={attach}
+                tools={
+                  target.agent === "reports"
+                    ? {
+                        mcps: socket.mcps,
+                        error: socket.mcpsError,
+                        pendingKey: socket.pendingMcp,
+                        onToggle: (key, enabled) =>
+                          void socket.toggleMcp(key, enabled),
+                        onRetry: () => void socket.reloadMcps(),
+                      }
+                    : undefined
+                }
+              />
+            }
+          />
+        </main>
+      </div>
+      {filesPanel.wide && filesPanel.open && filesPanelContent}
+      {!filesPanel.wide && filesMode && (
+        <Popover
+          open={filesPanel.open}
+          anchorEl={() => filesPanel.anchorRef.current as HTMLElement}
+          onClose={filesPanel.hide}
+          container={chatContainer}
+          anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+          transformOrigin={{ vertical: "top", horizontal: "right" }}
+          slotProps={{ paper: { className: "chat-files-popover" } }}
+        >
+          {filesPanelContent}
+        </Popover>
+      )}
+      <ConfirmDeleteDialog
+        conversation={toDelete}
+        busy={deleting}
+        error={deleteError}
+        onCancel={() => setToDelete(null)}
+        onConfirm={() => void confirmDelete()}
+      />
     </div>
   );
 };

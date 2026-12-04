@@ -1,0 +1,31 @@
+// src/chat/WelcomeScreen.tsx
+import AutoAwesome from "@mui/icons-material/AutoAwesome";
+import type { AgentDef } from "./chatTypes";
+
+export const WelcomeScreen = ({
+  agent,
+  onSuggestion,
+}: {
+  agent: AgentDef;
+  onSuggestion: (text: string) => void;
+}) => (
+  <div className="chat-welcome">
+    <div className="chat-welcome-icon">
+      <AutoAwesome sx={{ fontSize: 28 }} />
+    </div>
+    <h2>¿En qué puedo ayudarte?</h2>
+    <p>{agent.description}</p>
+    <div className="chat-welcome-suggestions">
+      {agent.suggestions.map((s) => (
+        <button
+          key={s}
+          type="button"
+          className="suggestion-chip"
+          onClick={() => onSuggestion(s)}
+        >
+          {s}
+        </button>
+      ))}
+    </div>
+  </div>
+);

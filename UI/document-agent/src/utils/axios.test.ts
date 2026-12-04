@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { audioAgentWebSocket, documentAgentWebSocket, wsAuthFrame } from "./axios";
+import { audioAgentWebSocket, documentAgentWebSocket } from "./axios";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -21,9 +21,5 @@ describe("chat sockets", () => {
     expect(urls).toHaveLength(2);
     expect(urls[0]).toMatch(/\/ws\/chat$/);
     expect(urls[1]).toMatch(/\/ws\/chat\/audio$/);
-  });
-
-  it("authenticate with a first frame", () => {
-    expect(JSON.parse(wsAuthFrame("jwt"))).toEqual({ type: "auth", token: "jwt" });
   });
 });
