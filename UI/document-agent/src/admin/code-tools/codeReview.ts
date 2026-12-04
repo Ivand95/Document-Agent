@@ -28,7 +28,8 @@ export const warningsByFile = (warnings: string[]): Record<string, Record<number
   return result;
 };
 
-const FIRST = ["tool.yaml", "handler.py"];
+// The file a package is read from first: a code tool's manifest and handler, a skill's SKILL.md
+const FIRST = ["tool.yaml", "handler.py", "SKILL.md"];
 
 export const fileOrder = (files: Record<string, string>): string[] => {
   const names = Object.keys(files);

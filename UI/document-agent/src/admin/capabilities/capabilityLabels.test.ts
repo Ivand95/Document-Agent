@@ -4,6 +4,7 @@ import {
   dataClassLowered,
   discoverSummary,
   editableOperationFields,
+  GUARD_OPTIONS,
   hintText,
   isUuid,
   parseKindFilter,
@@ -97,5 +98,12 @@ describe("isUuid", () => {
   it("tells ids from keys", () => {
     expect(isUuid("0b6f2f5e-3c1a-4c55-9a2b-1d2e3f4a5b6c")).toBe(true);
     expect(isUuid("github_mcp")).toBe(false);
+  });
+});
+
+describe("GUARD_OPTIONS", () => {
+  it("uses ids the backend accepts", () => {
+    expect(GUARD_OPTIONS.map((g) => g.id)).toEqual(["meta_ads", "gohighlevel"]);
+    for (const g of GUARD_OPTIONS) expect(g.id).toMatch(/^[a-z][a-z0-9_]{1,40}$/);
   });
 });

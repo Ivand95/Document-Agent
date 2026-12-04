@@ -10,8 +10,10 @@ import {
   isHighlighted,
   outcomeLabel,
   outcomeTone,
+  reportOwnerLink,
   resourceLink,
   resourceTypeLabel,
+  skillLink,
 } from "./auditLabels";
 
 describe("actionLabel", () => {
@@ -130,5 +132,41 @@ describe("detailsView", () => {
   it("shows nested details as JSON", () => {
     const details = { changes: { enabled: false } };
     expect(detailsView(details)).toEqual({ kind: "json", text: JSON.stringify(details, null, 2) });
+  });
+});
+
+describe("report downloads", () => {
+  it("are labelled", () => {
+    expect(actionLabel("report.download")).toBe("Descarga de informe");
+    expect(resourceTypeLabel("report")).toBe("Informe");
+  });
+
+  it("link to the owner's reports tab when the admin can open it", () => {
+    const entry = { action: "report.download", details: { owner: "u 1" } };
+    expect(reportOwnerLink(entry, ["users"], ["users", "reports"])).toBe("/admin/users/u%201?tab=reports");
+    expect(reportOwnerLink(entry, ["audit"], ["audit", "reports"])).toBeNull();
+    expect(reportOwnerLink(entry, ["users"], ["users"])).toBeNull();
+    expect(reportOwnerLink({ action: "report.download", details: {} }, ["users"], ["users", "reports"])).toBeNull();
+    expect(reportOwnerLink({ action: "user.update", details: { owner: "u1" } }, ["users"], ["users", "reports"])).toBeNull();
+  });
+});
+
+describe("skill actions", () => {
+  it("are labelled", () => {
+    expect(actionLabel("skill.upload")).toBe("Versión de skill subida");
+    expect(actionLabel("skill.activate")).toBe("Versión de skill activada");
+    expect(actionLabel("skill.rollback")).toBe("Skill restaurado a una versión anterior");
+    expect(actionLabel("skill.load")).toBe("Skill cargado por el agente");
+  });
+});
+
+describe("skillLink", () => {
+  it("opens the skill by key with the skills area", () => {
+    expect(skillLink({ action: "skill.activate", resource_id: "informe mensual" }, ["skills"])).toBe(
+      "/admin/skills/informe%20mensual",
+    );
+    expect(skillLink({ action: "skill.activate", resource_id: "x" }, ["capabilities"])).toBeNull();
+    expect(skillLink({ action: "capability.update", resource_id: "x" }, ["skills"])).toBeNull();
+    expect(skillLink({ action: "skill.upload", resource_id: null }, ["skills"])).toBeNull();
   });
 });

@@ -103,6 +103,7 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
         form={form}
         errors={errors}
         creating={false}
+        savedGuard={formFromCapability(capability).guard}
         disabled={busy}
         minDataClass={superAdmin ? null : capability.data_class}
         onChange={(patch) => {

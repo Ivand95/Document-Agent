@@ -133,3 +133,9 @@ export const hintText = (hint: { read_only_hint?: boolean; destructive_hint?: bo
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isUuid = (value: string) => UUID.test(value);
+
+/** app/capabilities/guards.py BUILTIN. Fija hasta que el backend la exponga. */
+export const GUARD_OPTIONS: { id: string; label: string }[] = [
+  { id: "meta_ads", label: "Meta Ads" },
+  { id: "gohighlevel", label: "GoHighLevel" },
+];

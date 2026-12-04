@@ -17,14 +17,27 @@ export const formatTag = (report: Pick<SavedReport, "extension">) => report.exte
 
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
 
-/** "caduca hoy / mañana / en N días" when 3 calendar days or fewer are left; else null */
-export const expiryText = (expiresAt: string, now: Date = new Date()): string | null => {
+/** Whole calendar days until the date (negative: past); null for an invalid date */
+const daysLeft = (expiresAt: string, now: Date): number | null => {
   const expires = new Date(expiresAt);
   if (Number.isNaN(expires.getTime())) return null;
-  const days = Math.round((startOfDay(expires) - startOfDay(now)) / DAY);
-  if (days > 3) return null;
-  if (days <= 0) return "caduca hoy";
-  return days === 1 ? "caduca mañana" : `caduca en ${days} días`;
+  return Math.round((startOfDay(expires) - startOfDay(now)) / DAY);
+};
+
+/** How long until it expires, always: "hoy", "mañana", "en N días", "caducado" ("—" for an invalid date) */
+export const timeLeftText = (expiresAt: string, now: Date = new Date()): string => {
+  const days = daysLeft(expiresAt, now);
+  if (days === null) return "—";
+  if (days < 0) return "caducado";
+  if (days === 0) return "hoy";
+  return days === 1 ? "mañana" : `en ${days} días`;
+};
+
+/** "caduca hoy / mañana / en N días" when 3 calendar days or fewer are left; else null */
+export const expiryText = (expiresAt: string, now: Date = new Date()): string | null => {
+  const days = daysLeft(expiresAt, now);
+  if (days === null || days > 3) return null;
+  return days <= 0 ? "caduca hoy" : `caduca ${timeLeftText(expiresAt, now)}`;
 };
 
 /** "2026-11-01" is a local date (not UTC midnight); a full timestamp is read as is */

@@ -44,6 +44,9 @@ const PromptToolDetail = lazy(() =>
 const CodeToolsList = lazy(() => import('./admin/code-tools/CodeToolsList').then((m) => ({ default: m.CodeToolsList })))
 const CodeToolDetail = lazy(() => import('./admin/code-tools/CodeToolDetail').then((m) => ({ default: m.CodeToolDetail })))
 const VersionReview = lazy(() => import('./admin/code-tools/VersionReview').then((m) => ({ default: m.VersionReview })))
+const SkillsList = lazy(() => import('./admin/skills/SkillsList').then((m) => ({ default: m.SkillsList })))
+const SkillDetail = lazy(() => import('./admin/skills/SkillDetail').then((m) => ({ default: m.SkillDetail })))
+const SkillVersionReview = lazy(() => import('./admin/skills/SkillVersionReview').then((m) => ({ default: m.SkillVersionReview })))
 
 const STORAGE_KEY = 'document-agent-user'
 const EMPTY_USER: UserInfo = { access_token: '', name: '', email: '', department: '' }
@@ -247,6 +250,30 @@ function App() {
               element={
                 <RequireArea area="code_tools">
                   <VersionReview />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="skills"
+              element={
+                <RequireArea area="skills">
+                  <SkillsList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="skills/:id"
+              element={
+                <RequireArea area="skills">
+                  <SkillDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="skills/:id/versions/:versionId"
+              element={
+                <RequireArea area="skills">
+                  <SkillVersionReview />
                 </RequireArea>
               }
             />

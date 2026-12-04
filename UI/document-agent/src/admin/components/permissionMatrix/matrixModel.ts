@@ -28,6 +28,7 @@ export const MATRIX_GROUPS: MatrixGroupDef[] = [
   { type: "doc_category", label: "Categorías de documentos", action: "use" },
   { type: "capability", label: "Capacidades", action: "use" },
   { type: "model", label: "Modelos", action: "use" },
+  { type: "feature", label: "Funciones", action: "use" },
 ];
 
 export type CellValue = "none" | Effect;

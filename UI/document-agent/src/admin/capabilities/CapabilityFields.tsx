@@ -1,6 +1,6 @@
 import { useId } from "react";
 import type { DataClass, Risk } from "../../utils/api/capabilities";
-import { DATA_CLASSES, DATA_CLASS_LABELS, RISKS, RISK_LABELS, dataClassLowered } from "./capabilityLabels";
+import { DATA_CLASSES, DATA_CLASS_LABELS, GUARD_OPTIONS, RISKS, RISK_LABELS, dataClassLowered } from "./capabilityLabels";
 import type { CapabilityForm, FormErrors, Transport } from "./capabilityForm";
 
 interface CapabilityFieldsProps {
@@ -10,10 +10,12 @@ interface CapabilityFieldsProps {
   disabled: boolean;
   /** A non super admin can't go below this data class (the current one; sensitive when creating) */
   minDataClass: DataClass | null;
+  /** The guard saved on the server, to warn when it changes (editing only) */
+  savedGuard?: string;
   onChange: (patch: Partial<CapabilityForm>) => void;
 }
 
-export const CapabilityFields = ({ form, errors, creating, disabled, minDataClass, onChange }: CapabilityFieldsProps) => {
+export const CapabilityFields = ({ form, errors, creating, disabled, minDataClass, savedGuard, onChange }: CapabilityFieldsProps) => {
   const base = useId();
   const field = (name: keyof CapabilityForm, label: string, input: React.ReactNode, hint?: string) => {
     const error = errors[name];
@@ -115,6 +117,31 @@ export const CapabilityFields = ({ form, errors, creating, disabled, minDataClas
                 )}
               </>
             )}
+          {field(
+            "guard",
+            "Guard de solo lectura",
+            <select {...props("guard")} value={form.guard} onChange={(e) => onChange({ guard: e.target.value })}>
+              <option value="">Ninguno</option>
+              {GUARD_OPTIONS.map((guard) => (
+                <option key={guard.id} value={guard.id}>
+                  {guard.label} ({guard.id})
+                </option>
+              ))}
+              {[...new Set([savedGuard, form.guard])]
+                .filter((id): id is string => !!id && !GUARD_OPTIONS.some((guard) => guard.id === id))
+                .map((id) => (
+                  <option key={id} value={id}>
+                    {id} (no reconocido)
+                  </option>
+                ))}
+            </select>,
+            "Comprueba los argumentos de cada llamada y deja que el descubrimiento marque como lectura las herramientas que reconoce. Sin guard, las herramientas nuevas llegan sin marcar como lectura.",
+          )}
+          {!creating && savedGuard !== undefined && form.guard !== savedGuard && (
+            <p className="admin-msg admin-msg--warn" role="status">
+              Solo afecta a las herramientas que se descubran a partir de ahora; las ya descubiertas no cambian.
+            </p>
+          )}
         </>
       )}
       {form.kind === "cli" &&

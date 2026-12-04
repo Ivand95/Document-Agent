@@ -1,23 +1,11 @@
 // src/chat/ReportFileLink.tsx
 import { CircularProgress } from "@mui/material";
-import { isAxiosError } from "axios";
 import { useState } from "react";
-import { downloadReport } from "../utils/api/reports";
-import { apiErrorMessage } from "../utils/apiError";
 import { BACKEND_URL } from "../utils/axios";
+import { isReportMissing, reportDownloadError, saveReport } from "../utils/reportDownload";
 import { useChatToken } from "./chatAuth";
 import type { ReportFile } from "./chatTypes";
-import { filenameFromDisposition, safeFileUrl } from "./reportRules";
-import { saveBlob } from "./saveBlob";
-
-const downloadError = (e: unknown): string => {
-  if (isAxiosError(e)) {
-    // The error body is a Blob (responseType blob): map the statuses the endpoint uses
-    if (e.response?.status === 404) return "El informe ya no está disponible: caducó o se borró.";
-    if (e.response?.status === 503) return "Los archivos de informes no están disponibles ahora.";
-  }
-  return apiErrorMessage(e);
-};
+import { safeFileUrl } from "./reportRules";
 
 /** A generated report's download: fetched with the user's token (the endpoint needs it) and saved as a file.
  * Only for URLs on our own backend. compact: for the files panel. */
@@ -50,13 +38,10 @@ export const ReportFileLink = ({
     setBusy(true);
     setError(null);
     try {
-      const response = await downloadReport(token, url);
-      // Content-Disposition is only readable if the API exposes it (CORS); else the answer's name
-      const header = response.headers["content-disposition"] as string | undefined;
-      saveBlob(response.data, filenameFromDisposition(header) ?? file.filename);
+      await saveReport(token, { url, filename: file.filename });
     } catch (e) {
-      setError(downloadError(e));
-      if (isAxiosError(e) && e.response?.status === 404) onMissing?.();
+      setError(reportDownloadError(e));
+      if (isReportMissing(e)) onMissing?.();
     } finally {
       setBusy(false);
     }
