@@ -2,7 +2,13 @@
 import { Button, CircularProgress } from "@mui/material";
 import { useState } from "react";
 import { Link } from "react-router";
-import { checkProvider, clearProviderKey, discoverModels, updateProvider, type Provider } from "../../utils/api/models";
+import {
+  checkProvider,
+  clearProviderKey,
+  discoverModels,
+  updateProvider,
+  type Provider,
+} from "../../utils/api/models";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useAdmin } from "../adminContext";
 import { CONNECTION_STATUS } from "../capabilities/capabilityLabels";
@@ -33,7 +39,9 @@ export const ProvidersPage = () => {
   const [lastClear, setLastClear] = useState<Provider | null>(null);
   const [clearing, setClearing] = useState(false);
   const [busy, setBusy] = useState<Record<string, Busy | undefined>>({});
-  const [messages, setMessages] = useState<Record<string, CardMessage | undefined>>({});
+  const [messages, setMessages] = useState<
+    Record<string, CardMessage | undefined>
+  >({});
 
   const setMessage = (key: string, message: CardMessage | undefined) =>
     setMessages((current) => ({ ...current, [key]: message }));
@@ -57,7 +65,8 @@ export const ProvidersPage = () => {
     );
   }
 
-  const { providers: list, secrets_configured: secretsConfigured } = providers.data;
+  const { providers: list, secrets_configured: secretsConfigured } =
+    providers.data;
 
   const toggle = async (provider: Provider, enabled: boolean) => {
     try {
@@ -65,11 +74,20 @@ export const ProvidersPage = () => {
       providers.setData((current) => ({
         ...current,
         providers: current.providers.map((p) =>
-          p.key === provider.key ? { ...p, enabled: data.enabled, updated_at: data.updated_at, updated_by: data.updated_by } : p,
+          p.key === provider.key
+            ? {
+                ...p,
+                enabled: data.enabled,
+                updated_at: data.updated_at,
+                updated_by: data.updated_by,
+              }
+            : p,
         ),
       }));
       setMessages((current) =>
-        current[provider.key]?.tone === "error" ? { ...current, [provider.key]: undefined } : current,
+        current[provider.key]?.tone === "error"
+          ? { ...current, [provider.key]: undefined }
+          : current,
       );
       return true;
     } catch (e) {
@@ -87,13 +105,19 @@ export const ProvidersPage = () => {
         if (data) {
           providers.setData((current) => ({
             ...current,
-            providers: current.providers.map((p) => (p.key === provider.key ? { ...p, connection: data } : p)),
+            providers: current.providers.map((p) =>
+              p.key === provider.key ? { ...p, connection: data } : p,
+            ),
           }));
         }
         providers.reload();
       } else {
         const { data } = await discoverModels(token, provider.key);
-        setMessage(provider.key, { tone: "ok", text: discoverSummary(data), link: true });
+        setMessage(provider.key, {
+          tone: "ok",
+          text: discoverSummary(data),
+          link: true,
+        });
       }
     } catch (e) {
       setMessage(provider.key, { tone: "error", text: apiErrorMessage(e) });
@@ -120,7 +144,9 @@ export const ProvidersPage = () => {
   return (
     <>
       {!secretsConfigured && (
-        <p className="admin-msg admin-msg--warn">Falta CAPABILITY_SECRET_KEY: no se pueden guardar claves.</p>
+        <p className="admin-msg admin-msg--warn">
+          Falta CAPABILITY_SECRET_KEY: no se pueden guardar claves.
+        </p>
       )}
       {providers.error && (
         <p className="admin-msg admin-msg--error" role="alert">
@@ -147,12 +173,14 @@ export const ProvidersPage = () => {
             </div>
             {!provider.runtime_enabled && (
               <p className="admin-msg admin-msg--warn">
-                ⚠ OPENROUTER_ENABLED=false en el servidor: aunque lo actives aquí no hará llamadas.
+                ⚠ OPENROUTER_ENABLED=false en el servidor: aunque lo actives
+                aquí no hará llamadas.
               </p>
             )}
             {provider.key === "openai" ? (
               <p className="admin-provider-line">
-                Clave: variable de entorno (LLM_SERVICE_API_KEY). Los modelos de OpenAI se añaden a mano en la lista.
+                Clave: variable de entorno (LLM_SERVICE_API_KEY). Los modelos de
+                OpenAI se añaden a mano en la lista.
               </p>
             ) : (
               <>
@@ -160,7 +188,8 @@ export const ProvidersPage = () => {
                   Clave:{" "}
                   {connection?.has_secret ? (
                     <>
-                      ✔ guardada <RelativeTime iso={connection.secret_updated_at} />
+                      ✔ guardada{" "}
+                      <RelativeTime iso={connection.secret_updated_at} />
                     </>
                   ) : (
                     "sin clave"
@@ -168,8 +197,11 @@ export const ProvidersPage = () => {
                 </p>
                 {connection && status && (
                   <p className="admin-provider-line">
-                    Estado: <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-                    {connection.status_detail ? ` ${connection.status_detail}` : ""}
+                    Estado:{" "}
+                    <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+                    {connection.status_detail
+                      ? ` ${connection.status_detail}`
+                      : ""}
                     {connection.last_check_at && (
                       <>
                         {" · "}
@@ -178,7 +210,7 @@ export const ProvidersPage = () => {
                     )}
                   </p>
                 )}
-                <div className="admin-row-actions">
+                <div className="admin-row-actions" style={{ marginTop: "2em" }}>
                   <Button
                     size="small"
                     variant="outlined"
@@ -188,10 +220,14 @@ export const ProvidersPage = () => {
                     {provider.has_key ? "Cambiar clave" : "Guardar clave"}
                   </Button>
                   {provider.has_key && (
-                    <Button size="small" color="error" onClick={() => {
+                    <Button
+                      size="small"
+                      color="error"
+                      onClick={() => {
                         setLastClear(provider);
                         setConfirmClear(provider);
-                      }}>
+                      }}
+                    >
                       Borrar clave
                     </Button>
                   )}
@@ -202,17 +238,29 @@ export const ProvidersPage = () => {
                   >
                     {working === "check" ? "Comprobando…" : "Comprobar"}
                   </Button>
-                  <Button size="small" disabled={!!working} onClick={() => void run(provider, "discover")}>
-                    {working === "discover" ? "Descubriendo…" : "Descubrir modelos"}
+                  <Button
+                    size="small"
+                    disabled={!!working}
+                    onClick={() => void run(provider, "discover")}
+                  >
+                    {working === "discover"
+                      ? "Descubriendo…"
+                      : "Descubrir modelos"}
                   </Button>
                 </div>
               </>
             )}
             {message && (
-              <p className={`admin-msg admin-msg--${message.tone}`} role={message.tone === "error" ? "alert" : "status"}>
+              <p
+                className={`admin-msg admin-msg--${message.tone}`}
+                role={message.tone === "error" ? "alert" : "status"}
+              >
                 {message.text}{" "}
                 {message.link && (
-                  <Link to={`/admin/models?provider=${encodeURIComponent(provider.key)}`} className="admin-link">
+                  <Link
+                    to={`/admin/models?provider=${encodeURIComponent(provider.key)}`}
+                    className="admin-link"
+                  >
                     Ver modelos
                   </Link>
                 )}

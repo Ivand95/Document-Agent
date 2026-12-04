@@ -25,8 +25,8 @@ export interface Refusal {
 export interface SocketHandlers {
   /** The server opened the conversation (new or reconnected); hasHistory: it already had messages */
   onReady: (conversationId: string, hasHistory: boolean) => void;
-  /** An answer arrived (the conversation is saved now) */
-  onAnswer: (conversationId: string | null) => void;
+  /** An answer arrived (the conversation is saved now); withFile: it brought a generated report file */
+  onAnswer: (conversationId: string | null, withFile: boolean) => void;
   /** The conversation is gone (not found or deleted): the chat opens another one */
   onLost: (code: string, lostId: string | null) => void;
   /** An error frame that leaves the conversation open (e.g. an expired attachment, a failed answer) */
@@ -162,7 +162,7 @@ export const useChatSocket = (agent: AgentDef, token: string, target: ChatTarget
           const files = frame.attachments;
           update((s) => ({ ...s, attachments: files }));
         }
-        handlersRef.current.onAnswer(frame.conversationId);
+        handlersRef.current.onAnswer(frame.conversationId, !!frame.report?.file);
         return;
       }
       if (frame.kind === "progress") {

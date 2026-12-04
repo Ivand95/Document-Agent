@@ -26,7 +26,8 @@ RETENTION_ENV = "REPORT_RETENTION_DAYS"
 DEFAULT_RETENTION_DAYS = 30
 MAX_BYTES_ENV = "REPORT_MAX_FILE_MB"
 DEFAULT_MAX_MB = 25
-LIST_FIELDS = "id,user_id,title_ciphertext,format,extension,media_type,size_bytes,sources,data_class,created_at,expires_at"
+LIST_FIELDS = ("id,user_id,title_ciphertext,format,extension,media_type,size_bytes,sources,data_class,created_at,"
+               "expires_at,conversation_id")
 MAX_LIST = 200
 SWEEP_SECONDS = 3600
 
@@ -94,12 +95,14 @@ def public(row: dict) -> dict:
     """What the user sees of a report (never its content)."""
     return {"id": row["id"], "title": title(row), "format": row["format"], "extension": row["extension"],
             "size_bytes": row["size_bytes"], "sources": row.get("sources") or [], "created_at": row["created_at"],
-            "expires_at": row["expires_at"], "url": f"/reports/{row['id']}/download"}
+            "expires_at": row["expires_at"], "url": f"/reports/{row['id']}/download",
+            "conversation_id": row.get("conversation_id")}
 
 
 def store(user_id: str, report_title: str, fmt: str, extension: str, media_type: str, data: bytes,
-          sources: list[dict], data_class: str) -> dict:
-    """Uploads the file and writes its row; returns the row. Raises ReportFileError."""
+          sources: list[dict], data_class: str, conversation_id: str | None = None) -> dict:
+    """Uploads the file and writes its row; returns the row. conversation_id: the chat conversation it was
+    generated in (kept only if it is a valid id). Raises ReportFileError."""
     if len(data) > max_bytes():
         raise ReportFileError("too_big")
     report_id = str(uuid.uuid4())
@@ -109,7 +112,8 @@ def store(user_id: str, report_title: str, fmt: str, extension: str, media_type:
     row = {"id": report_id, "user_id": str(user_id), "title_ciphertext": secrets.encrypt_bytes(report_title.encode()).decode(),
            "format": fmt, "extension": extension, "media_type": media_type, "size_bytes": len(data),
            "sources": sources, "data_class": data_class, "created_at": now.isoformat(),
-           "expires_at": (now + timedelta(days=retention_days())).isoformat()}
+           "expires_at": (now + timedelta(days=retention_days())).isoformat(),
+           "conversation_id": valid_id(conversation_id)}
     try:
         _db().table(TABLE).insert(row).execute()
     except Exception:
@@ -133,9 +137,13 @@ def _expired(row: dict, now: datetime | None = None) -> bool:
     return datetime.fromisoformat(row["expires_at"]) <= (now or datetime.now(timezone.utc))
 
 
-def list_for(user_id) -> list[dict]:
-    rows = (_db().table(TABLE).select(LIST_FIELDS).eq("user_id", str(user_id)).order("created_at", desc=True)
-            .limit(MAX_LIST).execute().data)
+def list_for(user_id, conversation_id: str | None = None) -> list[dict]:
+    """The user's reports that have not expired, newest first; with conversation_id, only those generated in
+    that conversation."""
+    query = _db().table(TABLE).select(LIST_FIELDS).eq("user_id", str(user_id))
+    if conversation_id is not None:
+        query = query.eq("conversation_id", conversation_id)
+    rows = query.order("created_at", desc=True).limit(MAX_LIST).execute().data
     return [r for r in rows if not _expired(r)]
 
 

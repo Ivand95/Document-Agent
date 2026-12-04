@@ -2,14 +2,15 @@
 import Close from "@mui/icons-material/Close";
 import ErrorOutline from "@mui/icons-material/ErrorOutline";
 import { CircularProgress, IconButton, Tooltip } from "@mui/material";
+import type { ReactNode } from "react";
 import type { Attachment } from "../utils/api/attachments";
 import { fileWarnings, formatBytes } from "./attachmentRules";
-import type { ReportFile } from "./chatTypes";
-import { ReportFileLink } from "./ReportFileLink";
 import type { PendingFile } from "./useAttachments";
 
 interface ConversationFilesPanelProps {
   id: string;
+  /** The panel's heading («Archivos de la conversación» or «Tus informes») */
+  title: string;
   /** attachments: the documents agent's files; generated: the reports agent's */
   mode: "attachments" | "generated";
   files: Attachment[];
@@ -21,7 +22,8 @@ interface ConversationFilesPanelProps {
   disabled: boolean;
   /** The user may attach (shows the how-to when empty) */
   canAttach: boolean;
-  generated: ReportFile[];
+  /** generated mode: the reports list */
+  reportsContent?: ReactNode;
   onRemoveFile: (file: Attachment) => void;
   onRemovePending: (key: string) => void;
   onClose: () => void;
@@ -52,6 +54,7 @@ const PENDING_META: Record<PendingFile["status"], string> = {
 /** «Archivos de la conversación»: the docked column or the popover's content */
 export const ConversationFilesPanel = ({
   id,
+  title,
   mode,
   files,
   pending,
@@ -59,7 +62,7 @@ export const ConversationFilesPanel = ({
   removeError,
   disabled,
   canAttach,
-  generated,
+  reportsContent,
   onRemoveFile,
   onRemovePending,
   onClose,
@@ -68,8 +71,8 @@ export const ConversationFilesPanel = ({
   return (
     <aside className="chat-files" id={id} aria-labelledby={`${id}-title`}>
       <div className="chat-files-head">
-        <h2 id={`${id}-title`}>Archivos de la conversación</h2>
-        <IconButton size="small" aria-label="Ocultar archivos de la conversación" onClick={onClose} sx={{ color: "var(--chat-text-muted)" }}>
+        <h2 id={`${id}-title`}>{title}</h2>
+        <IconButton size="small" aria-label={`Ocultar ${title.toLowerCase()}`} onClick={onClose} sx={{ color: "var(--chat-text-muted)" }}>
           <Close fontSize="small" />
         </IconButton>
       </div>
@@ -163,20 +166,7 @@ export const ConversationFilesPanel = ({
           )}
         </>
       ) : (
-        <section className="chat-files-section">
-          <h3>Generados</h3>
-          {generated.length > 0 ? (
-            <ul className="chat-files-list">
-              {generated.map((file) => (
-                <li key={file.file_id} className="chat-file">
-                  <ReportFileLink file={file} compact />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="chat-files-empty">Los archivos que genere el agente aparecerán aquí.</p>
-          )}
-        </section>
+        reportsContent
       )}
     </aside>
   );

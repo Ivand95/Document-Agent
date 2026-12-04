@@ -447,7 +447,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
 
                 inputs = agent_inputs(user_message, claims, access, audio, reports)
                 # Agents that use tools read disabled_mcps and leave those servers out (gateway session_off)
-                config = {"configurable": {"thread_id": live.id, "disabled_mcps": sorted(live.mcps_off),
+                config = {"configurable": {"thread_id": live.id, "conversation_id": live.id,
+                                           "disabled_mcps": sorted(live.mcps_off),
                                            **attachment_config(access, attachments), **run}}
 
                 try:

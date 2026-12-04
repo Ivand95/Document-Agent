@@ -32,9 +32,15 @@ def _enabled():
 
 
 @router.get("/reports")
-def my_reports(access: Access = Depends(_reports_user)):
-    """The user's reports that have not expired, newest first (title, format, size, sources, dates)."""
-    rows = service.list_for(access.user_id) if service.enabled() else []
+def my_reports(conversation_id: str | None = Query(None, max_length=64), access: Access = Depends(_reports_user)):
+    """The user's reports that have not expired, newest first (title, format, size, sources, dates, the
+    conversation it was generated in). With conversation_id, only that conversation's."""
+    wanted = None
+    if conversation_id is not None:
+        wanted = service.valid_id(conversation_id)
+        if wanted is None:
+            raise HTTPException(status_code=422, detail="conversation_id no válido.")
+    rows = service.list_for(access.user_id, wanted) if service.enabled() else []
     return {"reports": [service.public(r) for r in rows], "retention_days": service.retention_days()}
 
 

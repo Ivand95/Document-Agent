@@ -1137,13 +1137,45 @@
   color: var(--chat-text-muted);
 }
 
+.msg-report-download {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
 .msg-report-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
   font-size: 0.875rem;
   color: var(--chat-accent);
+  text-align: left;
+  text-decoration: underline;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.msg-report-file:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.msg-report-file-error {
+  font-size: 0.75rem;
+  color: #d9534f;
 }
 
 .msg-report-file--off {
   color: var(--chat-text-muted);
+  text-decoration: none;
+  cursor: default;
 }
 
 /* ---- ➕ options menu: same look as the agent selector ---- */
@@ -1383,4 +1415,75 @@
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* ---- «Tus informes» (reports agent files panel) ---- */
+.chat-reports-note {
+  margin: -8px 0 0;
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.chat-reports {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.chat-report {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 10px 6px 12px;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius-sm);
+  background: var(--chat-surface-elevated);
+}
+
+.chat-report-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.chat-report-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--chat-accent) 0%, var(--chat-accent-hover) 100%);
+  color: #fff;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.chat-report-title {
+  min-width: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.chat-report-meta {
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.chat-report-expiry {
+  color: var(--chat-text);
+  font-weight: 600;
+}
+
+.chat-report-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }

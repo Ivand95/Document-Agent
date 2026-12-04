@@ -625,7 +625,9 @@ async def render(state: ReportState, config: RunnableConfig = None):
               "sources": _sources(state, run_results), "result_ids": list(run_results),
               "skill": state.get("skill") or None, "skill_name": skill_name,
               "requested_by": claims.get("name") or "", "period": period,
-              "unverified": state.get("problems") or [], "data_class": state["data_class"]}
+              "unverified": state.get("problems") or [], "data_class": state["data_class"],
+              # The chat conversation it belongs to (GET /reports?conversation_id=)
+              "conversation_id": conf.get("conversation_id")}
     file = await report_render.render(access, report)
     if file is None:
         return {"file": None, "notes": [*notes, NO_FILE.format(fmt=fmt)]}
