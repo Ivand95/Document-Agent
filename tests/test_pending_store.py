@@ -112,3 +112,25 @@ def test_folder_summary_sorts_rpc_result(monkeypatch):
     monkeypatch.setattr(store, "global_supabase_client", Client())
     assert [r["folder"] for r in store.folder_summary("docs")] == ["a", "b"]
     assert calls == [("ingestion_pending_summary", {"kind": "docs"})]
+
+
+def test_in_filters_stay_small_enough_for_the_url(db, monkeypatch):
+    sizes = []
+    from fake_postgrest import Query
+    real_in = Query.in_
+
+    def spy(self, column, values):
+        sizes.append(len(list(values)))
+        return real_in(self, column, values)
+
+    monkeypatch.setattr(Query, "in_", spy)
+    paths = [f"p{i}" for i in range(1200)]
+    store.replace_pending("docs", [row(p) for p in paths])
+    store.replace_pending("docs", [row("p0")])  # 1199 vanished paths
+    assert [r["path"] for r in db.tables["ingestion_pending"]] == ["p0"]
+    store.replace_pending("docs", [row(p) for p in paths])
+    assert len(store.get_files("docs", paths)) == 1200
+    store.reset_failures("docs", paths)
+    store.clear("docs", paths)
+    assert db.tables["ingestion_pending"] == []
+    assert sizes and max(sizes) <= store.IN_FILTER_CHUNK
