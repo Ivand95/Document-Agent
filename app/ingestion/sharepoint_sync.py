@@ -311,15 +311,18 @@ class SharePointSyncBase:
         available = []
         for row in rows:
             local_path = data_dir() / row["path"]
+            # Messages omit the exception text: it can contain the pre-authenticated download URL.
+            # A malformed response only fails this file; the rest of the batch keeps going.
+            step = "Item fetch"
             try:
                 item = self._get(f"{GRAPH_URL}/sites/{site_id}/drives/{drive_id}/items/{row['item_id']}").json()
                 remote_mod = item["lastModifiedDateTime"]
                 if force or not local_path.exists() or self.is_stale(row["item_id"], remote_mod):
+                    step = "Download"
                     self.download_file(item["@microsoft.graph.downloadUrl"], local_path)
-            except (requests.RequestException, OSError) as e:
-                # Message omits the exception text: it contains the pre-authenticated download URL.
+            except (requests.RequestException, OSError, KeyError, ValueError, TypeError) as e:
                 status = getattr(getattr(e, "response", None), "status_code", None)
-                print(f"Download failed for {local_path} ({type(e).__name__} {status or ''}); skipping.")
+                print(f"{step} failed for {local_path} ({type(e).__name__} {status or ''}); skipping.")
                 self.download_failures += 1
                 continue
             self._pending[str(local_path)] = (row["item_id"], remote_mod)

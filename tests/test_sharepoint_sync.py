@@ -54,7 +54,9 @@ class FakeSync(SharePointSyncBase):
             item_id = url.rsplit("/items/", 1)[1]
             found = next((i for items in self.tree.values() for i in items if i["id"] == item_id), None)
             if found is None:
-                raise Exception(f"Item '{item_id}' not found")
+                resp = requests.Response()
+                resp.status_code = 404
+                raise requests.HTTPError(f"Item '{item_id}' not found", response=resp)
             return type("Resp", (), {"json": lambda _: found})()
         if "/root:/" in url:  # folder lookup by path
             name = unquote(url.split("/root:/")[1])
@@ -296,6 +298,38 @@ class SharePointSyncTest(unittest.TestCase):
         self.assertEqual(s.download_failures, 1)
         self.assertNotIn("https://download", str(printed.call_args_list))
         self.assertEqual(s._pending, {})
+
+    def _batch(self, tree, ids, **kw):
+        s = FakeSync(tree, self.root, **kw)
+        rows = [r for i in ids for r in self._select(s, i, f"{i}.pdf")]
+        with mock.patch("builtins.print") as printed:
+            out = s.sync_selected(rows)
+        return s, out, str(printed.call_args_list)
+
+    def test_sync_selected_item_fetch_error_fails_only_that_file(self):
+        tree = {"root": [file_item("1", "1.pdf"), file_item("3", "3.pdf")]}
+        s, out, log = self._batch(tree, ["1", "2", "3"])  # "2" is gone remotely
+        self.assertEqual([p.name for p in out], ["1.pdf", "3.pdf"])
+        self.assertEqual(s.download_failures, 1)
+        self.assertIn("Item fetch failed", log)
+        self.assertNotIn("not found", log)
+        self.assertEqual(len(s._pending), 2)
+
+    def test_sync_selected_malformed_response_fails_only_that_file(self):
+        bad = file_item("2", "2.pdf")
+        del bad["@microsoft.graph.downloadUrl"]
+        tree = {"root": [file_item("1", "1.pdf"), bad, file_item("3", "3.pdf")]}
+        s, out, log = self._batch(tree, ["1", "2", "3"])
+        self.assertEqual([p.name for p in out], ["1.pdf", "3.pdf"])
+        self.assertEqual(s.download_failures, 1)
+        self.assertIn("Download failed", log)
+        self.assertNotIn("https://", log)
+
+        nomod = file_item("2", "2.pdf")
+        del nomod["lastModifiedDateTime"]
+        s, out, log = self._batch({"root": [nomod, file_item("3", "3.pdf")]}, ["2", "3"])
+        self.assertEqual([p.name for p in out], ["3.pdf"])
+        self.assertEqual(s.download_failures, 1)
 
 
 if __name__ == "__main__":
