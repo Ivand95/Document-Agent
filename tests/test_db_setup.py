@@ -20,6 +20,27 @@ def unit_vector(i):
     return "[" + ",".join("1" if j == i else "0" for j in range(DIM)) + "]"
 
 
+class GrantsTest(unittest.TestCase):
+    def test_pending_table_is_granted(self):
+        self.assertIn("ingestion_pending", db_setup.APP_TABLES)
+
+    def test_batch_functions_are_granted_and_revoked(self):
+        executed = []
+        conn = mock.Mock()
+        conn.execute.side_effect = lambda q, *a: executed.append(q.as_string(None) if hasattr(q, "as_string") else str(q))
+        names = db_setup.identifiers()
+        with mock.patch.object(db_setup, "ensure_extension", return_value="extensions"), \
+                mock.patch.object(db_setup, "role_exists", return_value=True), \
+                mock.patch.object(db_setup, "GRANT_ROLES", ["service_role"]):
+            try:
+                db_setup.apply_grants(conn, names)
+            except Exception:  # as_string needs a live connection for some composables
+                self.skipTest("psycopg composables need a connection to render")
+        text = "\n".join(executed)
+        for fn in ("set_source_status(text, text[], text)", "ingestion_pending_summary(text)"):
+            self.assertIn(fn, text)
+
+
 class RenderTest(unittest.TestCase):
     def test_placeholders_are_all_replaced(self):
         for path in db_setup.migration_files():

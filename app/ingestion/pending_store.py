@@ -45,6 +45,7 @@ def _existing_paths(kind: str) -> set:
 def replace_pending(kind: str, rows: list[dict]) -> None:
     """Makes the queue of `kind` equal to `rows`, keeping the failure counters of paths already queued."""
     now = _now()
+    rows = list({r["path"]: r for r in rows}.values())  # one row per path: a duplicate breaks the upsert
     payload = [{"kind": kind, "path": r["path"], "item_id": r["item_id"], "folder": r["folder"],
                 "name": r["name"], "remote_modified": r["remote_modified"], "updated_at": now} for r in rows]
     for chunk in _chunks(payload):
@@ -66,7 +67,7 @@ def list_files(kind: str, folder: str, offset: int = 0, limit: int = 50, query: 
     q = _table().select(_COLUMNS, count="exact").eq("kind", kind).eq("folder", folder)
     if query:
         q = q.ilike("name", f"*{query}*")
-    res = q.order("name").range(offset, offset + limit - 1).execute()
+    res = q.order("name").order("path").range(offset, offset + limit - 1).execute()
     return {"total": res.count or 0, "items": [_with_blocked(r) for r in res.data]}
 
 
@@ -80,7 +81,7 @@ def get_files(kind: str, paths: list[str]) -> list[dict]:
 
 def next_batch(kind: str, size: int = BATCH_SIZE, exclude: set[str] = frozenset()) -> list[dict]:
     res = (_table().select(_COLUMNS).eq("kind", kind).lt("failures", MAX_FILE_FAILURES)
-           .order("folder").order("name").limit(size + len(exclude)).execute())
+           .order("folder").order("name").order("path").limit(size + len(exclude)).execute())
     return [_with_blocked(r) for r in res.data if r["path"] not in exclude][:size]
 
 

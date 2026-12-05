@@ -44,6 +44,13 @@ def _big(send):
     send("blob", "x" * 5_000_000)
 
 
+def _closes_pipe_keeps_running(send):
+    send("start", "a")
+    # close the pipe (send's closed-over connection) so the parent sees EOF while this process lives on
+    send.__closure__[0].cell_contents.close()
+    time.sleep(30)
+
+
 def _no_active_children():
     deadline = time.time() + 5
     while multiprocessing.active_children() and time.time() < deadline:
@@ -95,3 +102,14 @@ def test_abandoning_the_iterator_cleans_up_the_child():
     assert next(it) == ("start", "a")
     it.close()
     assert _no_active_children()
+
+
+def test_child_closing_pipe_but_running_does_not_hang_the_parent(monkeypatch):
+    from ingestion import child_runner
+
+    monkeypatch.setattr(child_runner, "_TERMINATE_GRACE_SECONDS", 1)
+    start = time.time()
+    messages = list(run_child(_closes_pipe_keeps_running, (), idle_timeout=10))
+    assert messages[0] == ("start", "a") and messages[-1][0] == "crashed"
+    assert time.time() - start < 8
+    _no_active_children()

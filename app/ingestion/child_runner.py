@@ -50,7 +50,9 @@ def run_child(target: Callable, args: tuple, idle_timeout: float) -> Iterator[tu
             try:
                 message = parent_conn.recv()
             except EOFError:
-                process.join()
+                process.join(_TERMINATE_GRACE_SECONDS)  # a child may close its pipe and keep running
+                if process.is_alive():
+                    _stop(process)
                 yield ("crashed", process.exitcode)
                 return
             yield message

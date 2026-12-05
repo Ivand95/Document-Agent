@@ -65,15 +65,19 @@ def _worker(send, kind: str, files: list[dict], force: bool) -> None:
 
     try:
         syncer, index = _build(kind)
-        available = {str(p) for p in syncer.sync_selected(files, force)}
     except Exception as e:
         send("setup_failed", sanitize_error(f"{type(e).__name__}: {e}"))
         return
     for row in files:
         path = row["path"]
         local = data_dir() / path
-        send("start", path)
-        if str(local) not in available:
+        send("start", path)  # before the download: a slow download is charged to this file and resets the idle timer
+        try:
+            downloaded = {str(p) for p in syncer.sync_selected([row], force)}
+        except Exception as e:
+            send("fail", path, sanitize_error(f"{type(e).__name__}: {e}"))
+            return
+        if str(local) not in downloaded:
             send("fail", path, "download failed")
             return
         try:

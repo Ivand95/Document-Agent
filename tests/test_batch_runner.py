@@ -280,3 +280,23 @@ def test_manual_reports_failure_and_setup_error():
     assert r["failed_files"] == ["d2"] and r["indexed"] == 1 and r["setup_error"] is None
     r = batch_runner.run_manual("docs", None, process=proc, store=st)
     assert r["failed_files"] == [] and r["setup_error"] == "auth down"
+
+
+def test_worker_announces_each_file_before_its_download(monkeypatch, tmp_path):
+    from ingestion import sharepoint_sync
+
+    events = []
+
+    class Syncer:
+        def sync_selected(self, rows, force=False):
+            events.append(("download", rows[0]["path"]))
+            return [tmp_path / rows[0]["path"]]
+
+        def commit(self, local):
+            pass
+
+    monkeypatch.setattr(sharepoint_sync, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(batch_runner, "_build", lambda kind: (Syncer(), lambda local: True))
+    batch_runner._worker(lambda *m: events.append(m), "docs", files("a", "b"), False)
+    assert events == [("start", "a"), ("download", "a"), ("ok", "a"),
+                      ("start", "b"), ("download", "b"), ("ok", "b")]

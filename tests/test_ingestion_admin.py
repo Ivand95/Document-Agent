@@ -183,8 +183,9 @@ class DbStatusPathsTest(unittest.TestCase):
     """The real db_status_paths against a spy client returning PostgREST-shaped rows."""
 
     def run_with(self, rows):
-        selects, ranges = [], []
+        selects, ranges, orders = [], [], []
         query = mock.MagicMock()
+        query.order.side_effect = lambda c: orders.append(c) or query
         query.select.side_effect = lambda f: selects.append(f) or query
         query.range.side_effect = lambda a, b: ranges.append((a, b)) or query
         query.execute.side_effect = lambda: mock.Mock(data=rows[ranges[-1][0]:ranges[-1][1] + 1])
@@ -192,6 +193,7 @@ class DbStatusPathsTest(unittest.TestCase):
         client.schema.return_value.table.return_value = query
         with mock.patch.object(ingestion_report, "global_supabase_client", client):
             result = ingestion_report.db_status_paths("chunks")
+        self.orders = orders
         return result, selects, ranges
 
     def test_select_reads_status_from_metadata_and_merges_pages(self):
@@ -202,6 +204,7 @@ class DbStatusPathsTest(unittest.TestCase):
         result, selects, ranges = self.run_with(rows)
         self.assertEqual(set(selects), {"metadata->>filepath,metadata->>source_status"})
         self.assertEqual(ranges, [(0, 999), (1000, 1999)])
+        self.assertEqual(self.orders, ["id", "id"])  # stable paging
         self.assertEqual(result["a"], "active")
         self.assertEqual(result["p7"], "missing")
         self.assertEqual(result["legacy"], "active")  # no status stored yet: treated as active
@@ -215,6 +218,7 @@ class ScanTest(unittest.TestCase):
         self.docs_items, self.audio_items = [], []
         self.docs_stored, self.audio_stored = {}, {}
         self.stale = set()
+        self.current = set()
         self.folders = {}
         self.error = None
         self.rpc = mock.MagicMock()
@@ -236,6 +240,9 @@ class ScanTest(unittest.TestCase):
 
             def is_stale(self, item_id, modified):
                 return item_id in test.stale
+
+            def has_current_entry(self, item_id, modified):
+                return item_id in test.current and item_id not in test.stale
 
             def list_subfolders(self):
                 return []
@@ -316,6 +323,15 @@ class ScanTest(unittest.TestCase):
         self.assertEqual([r["path"] for r in rows], ["downloads/a.pdf", "downloads/new.pdf"])
         self.assertEqual(set(rows[0]), {"path", "item_id", "folder", "name", "remote_modified"})
         self.assertEqual((rows[0]["folder"], rows[0]["remote_modified"]), ("(raíz)", "2026-01-01T00:00:00Z"))
+
+    def test_committed_empty_file_is_not_pending_but_modified_one_is(self):
+        # chunkless files (silent audio, empty doc) are committed in sync_state yet absent from the DB
+        self.docs_items = [self.item("downloads/empty.pdf", "ie"), self.item("downloads/edited.pdf", "ix"),
+                           self.item("downloads/new.pdf", "in")]
+        self.current, self.stale = {"ie", "ix"}, {"ix"}
+        ingestion_report.compute_report()
+        _, rows = self.pending.replace_pending.call_args_list[0].args
+        self.assertEqual([r["path"] for r in rows], ["downloads/edited.pdf", "downloads/new.pdf"])
 
     def test_guard_skip_reason_is_reported_and_nothing_marked(self):
         self.docs_stored = {f"downloads/p{i}.pdf": "active" for i in range(10)}
@@ -553,3 +569,16 @@ class AdminEndpointsTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunOnceTest(unittest.TestCase):
+    def test_once_refreshes_the_queue_before_the_batches(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        import jobs.indexing as indexing
+
+        calls = []
+        with mock.patch.object(indexing, "compute_report", lambda *a, **k: calls.append("report")), \
+                mock.patch.object(indexing.batch_runner, "run_manual",
+                                  lambda kind, paths, force=False: calls.append(kind) or {}):
+            indexing.run_once("docs")
+        self.assertEqual(calls, ["report", "docs"])

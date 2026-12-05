@@ -37,7 +37,7 @@ GRANT_ROLES = [r.strip() for r in os.getenv("DB_GRANT_ROLES", "service_role").sp
 REVOKE_ROLES = ("anon", "authenticated")
 # The app's own tables besides the two search tables
 APP_TABLES = (
-    "ingestion_folders", "ingestion_state", "users",
+    "ingestion_folders", "ingestion_state", "ingestion_pending", "users",
     "roles", "user_roles", "role_mappings", "permissions", "audit_log",
     "capabilities", "capability_operations", "connections",
     "llm_providers", "llm_models", "llm_usage",
@@ -100,6 +100,8 @@ def apply_grants(conn, names):
             sql.Identifier(schema)
         ),
         sql.SQL("{}.set_audio_department(text, text)").format(sql.Identifier(schema)),
+        sql.SQL("{}.set_source_status(text, text[], text)").format(sql.Identifier(schema)),
+        sql.SQL("{}.ingestion_pending_summary(text)").format(sql.Identifier(schema)),
         sql.SQL("{}.upsert_m365_user(text, text, text, text, text, text)").format(sql.Identifier(schema)),
         sql.SQL("{}.set_user_status(uuid, text, text)").format(sql.Identifier(schema)),
     ]

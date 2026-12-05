@@ -28,6 +28,7 @@ def db_filepaths(table):
             global_supabase_client.schema(SUPABASE_SCHEMA)
             .table(table)
             .select("metadata->>filepath")
+            .order("id")
             .range(start, start + page - 1)
             .execute()
             .data
@@ -46,6 +47,7 @@ def db_status_paths(table) -> dict:
             global_supabase_client.schema(SUPABASE_SCHEMA)
             .table(table)
             .select("metadata->>filepath,metadata->>source_status")
+            .order("id")
             .range(start, start + page - 1)
             .execute()
             .data
@@ -131,7 +133,9 @@ def _pending_rows(syncer, items: list, stored: dict) -> list:
         {"path": i["path"], "item_id": i["item_id"], "folder": folder_of(i["path"], prefix),
          "name": i["name"], "remote_modified": i["modified"]}
         for i in items
-        if i["path"] not in stored or syncer.is_stale(i["item_id"], i["modified"])
+        # A committed file with no chunks (silent audio, empty doc) is not in `stored` but is not pending either
+        if (i["path"] not in stored and not syncer.has_current_entry(i["item_id"], i["modified"]))
+        or syncer.is_stale(i["item_id"], i["modified"])
     ]
 
 
@@ -149,7 +153,8 @@ def _scan(kind: str, syncer, items: list, stored: dict, apply_changes: bool) -> 
         pending_store.replace_pending(kind, _pending_rows(syncer, items, stored))
         _set_status(kind, plan["to_missing"], "missing")
         _set_status(kind, plan["to_active"], "active")
-    flagged = {p for p, s in stored.items() if (s == "missing" and p not in plan["to_active"])} | set(plan["to_missing"])
+    to_active = set(plan["to_active"])
+    flagged = {p for p, s in stored.items() if s == "missing" and p not in to_active} | set(plan["to_missing"])
     return {"plan": plan, "missing": len(flagged)}
 
 

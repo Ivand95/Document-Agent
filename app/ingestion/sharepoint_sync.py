@@ -301,6 +301,10 @@ class SharePointSyncBase:
             return True
         return dateutil.parser.isoparse(remote_modified) > dateutil.parser.isoparse(entry["modified"])
 
+    def has_current_entry(self, item_id, remote_modified):
+        """True when sync_state holds an up-to-date entry (committed, same version, not modified since)."""
+        return item_id in self.sync_state and not self.is_stale(item_id, remote_modified)
+
     def sync_selected(self, rows, force=False):
         """Makes the given files ([{"item_id", "path"}]) available locally; returns their paths.
 
