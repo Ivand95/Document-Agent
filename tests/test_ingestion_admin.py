@@ -59,9 +59,24 @@ class ControllerTest(unittest.TestCase):
             self.reports += 1
             return {"audio": {"pending": 2}}
 
+        self.order = []
+        self.manual = []
+
+        def run_manual(request):
+            self.manual.append(request)
+            return {"batches": 1, "indexed": 5, "stopped": None}
+
+        def ordered_run(cont):
+            self.order.append("run")
+            return run(cont)
+
+        def ordered_report():
+            self.order.append("report")
+            return build_report()
+
         return IngestionController(
-            run, build_report, self.store, IndexingWindow("22:00", "05:00", "America/Santo_Domingo"),
-            report_minutes=report_minutes, clock=lambda: self.now,
+            ordered_run, ordered_report, self.store, IndexingWindow("22:00", "05:00", "America/Santo_Domingo"),
+            report_minutes=report_minutes, clock=lambda: self.now, run_manual=run_manual,
         )
 
     def test_nothing_runs_in_daytime_but_the_first_report_is_built(self):
@@ -86,15 +101,38 @@ class ControllerTest(unittest.TestCase):
         self.assertEqual(c.tick(DAY), "report")
         self.assertNotIn(REPORT_REQUEST, self.store.state)
 
-    def test_run_now_ignores_the_window_and_clears_the_request(self):
-        c = self.make(FakeStore(**{RUN_REQUEST: {"mode": "now"}}))
-        self.assertEqual(c.tick(DAY), "now")
-        self.assertEqual(self.runs, [True])
+    def test_manual_request_runs_ignoring_the_window_and_clears_it(self):
+        request = {"mode": "batch", "kind": "audio", "paths": None}
+        c = self.make(FakeStore(**{RUN_REQUEST: request}))
+        self.assertEqual(c.tick(DAY), "manual")
+        self.assertEqual(self.manual, [request])
+        self.assertEqual(self.runs, [])
         self.assertNotIn(RUN_REQUEST, self.store.state)
         self.assertFalse(self.store.state[RUN_STATUS]["running"])
-        self.assertEqual(self.store.state[LAST_RUN]["mode"], "now")
-        self.assertEqual(self.store.state[LAST_RUN]["results"], {"audio": {"indexed": 3}})
+        self.assertEqual(self.store.state[LAST_RUN]["mode"], "manual")
+        self.assertEqual(self.store.state[LAST_RUN]["results"]["indexed"], 5)
         self.assertEqual(self.reports, 1)  # a fresh report after the run
+
+    def test_nightly_run_refreshes_a_stale_report_first(self):
+        c = self.make(report_minutes=60)
+        c.tick(DAY)  # first report
+        self.order.clear()
+        self.now = 61 * 60
+        self.assertEqual(c.tick(NIGHT), "night")
+        self.assertEqual(self.order, ["report", "run", "report"])
+
+    def test_nightly_run_keeps_a_fresh_report(self):
+        c = self.make(report_minutes=60)
+        c.tick(DAY)
+        self.order.clear()
+        self.now = 10 * 60
+        c.tick(NIGHT)
+        self.assertEqual(self.order, ["run", "report"])
+
+    def test_nightly_run_with_no_report_yet_builds_one_first(self):
+        c = self.make()
+        c.tick(NIGHT)
+        self.assertEqual(self.order, ["report", "run", "report"])
 
     def test_nightly_run_once_per_night(self):
         c = self.make()
@@ -103,9 +141,9 @@ class ControllerTest(unittest.TestCase):
         self.assertNotEqual(c.tick(NIGHT), "night")
 
     def test_a_failing_run_is_recorded_and_the_loop_survives(self):
-        c = self.make(FakeStore(**{RUN_REQUEST: {"mode": "now"}}))
-        c.run = mock.Mock(side_effect=RuntimeError("boom"))
-        self.assertEqual(c.tick(DAY), "now")
+        c = self.make(FakeStore(**{RUN_REQUEST: {"mode": "batch", "kind": "docs", "paths": None}}))
+        c.run_manual = mock.Mock(side_effect=RuntimeError("boom"))
+        self.assertEqual(c.tick(DAY), "manual")
         self.assertEqual(self.store.state[LAST_RUN]["results"], {"error": "boom"})
 
     def test_store_errors_do_not_stop_the_loop(self):

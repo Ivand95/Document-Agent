@@ -12,18 +12,24 @@ from db.db_setup import ensure_database  # noqa: E402
 from ingestion import ingestion_config  # noqa: E402
 from ingestion.indexing_window import IndexingWindow  # noqa: E402
 from ingestion.ingestion_control import IngestionController  # noqa: E402
-from ingestion.indexing_runner import run_indexing  # noqa: E402
+from ingestion import batch_runner  # noqa: E402
 from ingestion.ingestion_report import compute_report  # noqa: E402
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 CHECK_SECONDS = 60  # how often the loop looks at the clock
 
 
-def run_all(force=False, target="both", audio_folder=None, should_continue=None):
-    """Runs docs and/or audio. One failing job doesn't stop the other."""
-    return run_indexing(
-        target=target, force=force, audio_folder=audio_folder, should_continue=should_continue
-    )
+def kinds_for(target):
+    return ("docs", "audio") if target == "both" else (target,)
+
+
+def run_once(target="both", force=False):
+    """One batch per kind, regardless of the window."""
+    results = {}
+    for kind in kinds_for(target):
+        results[kind] = batch_runner.run_manual(kind, None, force=force)
+        print(f"[{kind}] {results[kind]}")
+    return results
 
 
 def report():
@@ -43,11 +49,11 @@ def report():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="SharePoint -> Supabase indexing job")
-    parser.add_argument("--once", action="store_true", help="run once and exit")
+    parser.add_argument("--once", action="store_true", help="process one batch per kind and exit")
     parser.add_argument(
         "--full",
         action="store_true",
-        help="re-download and re-index every file, ignoring sync state (implies --once)",
+        help="like --once, but re-index the files even if unchanged",
     )
     parser.add_argument(
         "--report",
@@ -60,18 +66,13 @@ if __name__ == "__main__":
         default="both",
         help="what to index (default: both)",
     )
-    parser.add_argument(
-        "--audio-folder",
-        help='audio folder in the library (e.g. "3CX Recordings/recordings/1031"); '
-        "default: OFFICE_365_CONVERSATION_FOLDER_PATH",
-    )
     args = parser.parse_args()
 
     if args.report:
         report()
     elif args.once or args.full:
         ensure_database()
-        run_all(args.full, args.target, args.audio_folder)
+        run_once(args.target, force=args.full)
     else:
         ensure_database()
         # Scheduled runs only happen inside the nightly window (INDEXING_WINDOW_START/END, INDEXING_TZ)
@@ -80,13 +81,14 @@ if __name__ == "__main__":
             "Indexing window %s-%s %s", window.start, window.end, window.tz
         )
         controller = IngestionController(
-            lambda should_continue: run_all(
-                target=args.target, audio_folder=args.audio_folder, should_continue=should_continue
+            lambda should_continue: batch_runner.run_batches(
+                kinds_for(args.target), should_continue=should_continue
             ),
             compute_report,
             ingestion_config,
             window,
             report_minutes=float(os.getenv("INGESTION_REPORT_MINUTES", "120")),
+            run_manual=lambda r: batch_runner.run_manual(r["kind"], r["paths"]),
         )
         while True:
             controller.tick()
