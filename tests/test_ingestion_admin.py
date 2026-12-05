@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from ingestion import ingestion_config  # noqa: E402
+from ingestion import ingestion_config, pending_store  # noqa: E402
 import main  # noqa: E402
 from ingestion.indexing_window import IndexingWindow  # noqa: E402
 from ingestion.ingestion_control import (  # noqa: E402
@@ -409,7 +409,8 @@ class AdminEndpointsTest(unittest.TestCase):
         self.assertEqual(self.rbac.audit[-1][:4], ("access.denied", "admin_area", "ingestion", "denied"))
 
     def test_changes_are_audited(self):
-        self.client.post("/admin/ingestion/run", json={"mode": "now"}, headers=self.headers("Tecnología"))
+        with mock.patch.object(pending_store, "next_batch", return_value=[{"path": "a"}]):
+            self.client.post("/admin/ingestion/run", json={"kind": "docs"}, headers=self.headers("Tecnología"))
         self.assertEqual(self.rbac.audit[-1][0], "ingestion.run_requested")
 
     def test_other_departments_are_forbidden_on_every_endpoint(self):
@@ -419,9 +420,12 @@ class AdminEndpointsTest(unittest.TestCase):
             self.client.post("/admin/ingestion/folders", json={"folders": []}, headers=h),
             self.client.get("/admin/ingestion/report", headers=h),
             self.client.post("/admin/ingestion/report/refresh", headers=h),
-            self.client.post("/admin/ingestion/run", json={"mode": "now"}, headers=h),
+            self.client.post("/admin/ingestion/run", json={"kind": "docs"}, headers=h),
+            self.client.get("/admin/ingestion/pending/folders?kind=docs", headers=h),
+            self.client.get("/admin/ingestion/pending/files?kind=docs&folder=x", headers=h),
+            self.client.post("/admin/ingestion/pending/reset", json={"kind": "docs", "paths": ["a"]}, headers=h),
         ]
-        self.assertEqual([r.status_code for r in calls], [403] * 5)
+        self.assertEqual([r.status_code for r in calls], [403] * 8)
         self.assertNotIn(RUN_REQUEST, self.store.state)
 
     def test_requires_a_token(self):
@@ -461,21 +465,82 @@ class AdminEndpointsTest(unittest.TestCase):
             )
         self.assertEqual(r.status_code, 422)
 
-    def test_run_now_then_night_cancels(self):
-        h = self.headers("Tecnología")
-        self.assertEqual(self.client.post("/admin/ingestion/run", json={"mode": "now"}, headers=h).status_code, 202)
-        self.assertEqual(self.store.state[RUN_REQUEST]["mode"], "now")
-        self.client.post("/admin/ingestion/run", json={"mode": "night"}, headers=h)
+    def post_run(self, body):
+        return self.client.post("/admin/ingestion/run", json=body, headers=self.headers("Tecnología"))
+
+    def test_run_with_paths_queues_valid_and_reports_skipped(self):
+        with mock.patch.object(pending_store, "get_files", return_value=[{"path": "a"}, {"path": "c"}]) as g:
+            r = self.post_run({"kind": "audio", "paths": ["a", "b", "c"]})
+        g.assert_called_once_with("audio", ["a", "b", "c"])
+        self.assertEqual((r.status_code, r.json()), (202, {"queued": 2, "skipped": 1}))
+        req = self.store.state[RUN_REQUEST]
+        self.assertEqual((req["mode"], req["kind"], req["paths"]), ("batch", "audio", ["a", "c"]))
+        self.assertEqual(self.rbac.audit[-1][0], "ingestion.run_requested")
+
+    def test_run_rejects_more_than_five_paths_and_duplicates(self):
+        with mock.patch.object(pending_store, "get_files", return_value=[{"path": "a"}]):
+            self.assertEqual(self.post_run({"kind": "docs", "paths": list("abcdef")}).status_code, 422)
+            self.assertEqual(self.post_run({"kind": "docs", "paths": ["a", "a"]}).status_code, 422)
+            self.assertEqual(self.post_run({"kind": "docs", "paths": []}).status_code, 422)
         self.assertNotIn(RUN_REQUEST, self.store.state)
 
-    def test_run_now_conflicts_while_running(self):
-        self.store.set_state(RUN_STATUS, {"running": True})
-        r = self.client.post("/admin/ingestion/run", json={"mode": "now"}, headers=self.headers("Tecnología"))
-        self.assertEqual(r.status_code, 409)
+    def test_run_with_no_valid_paths_is_422(self):
+        with mock.patch.object(pending_store, "get_files", return_value=[]):
+            self.assertEqual(self.post_run({"kind": "docs", "paths": ["a"]}).status_code, 422)
+        self.assertNotIn(RUN_REQUEST, self.store.state)
 
-    def test_invalid_mode(self):
-        r = self.client.post("/admin/ingestion/run", json={"mode": "later"}, headers=self.headers("Tecnología"))
-        self.assertEqual(r.status_code, 422)
+    def test_run_without_paths_queues_next_five(self):
+        rows = [{"path": str(i)} for i in range(5)]
+        with mock.patch.object(pending_store, "next_batch", return_value=rows):
+            r = self.post_run({"kind": "docs"})
+        self.assertEqual((r.status_code, r.json()), (202, {"queued": 5, "skipped": 0}))
+        self.assertIsNone(self.store.state[RUN_REQUEST]["paths"])
+
+    def test_run_without_paths_and_nothing_pending_is_422(self):
+        with mock.patch.object(pending_store, "next_batch", return_value=[]):
+            self.assertEqual(self.post_run({"kind": "docs"}).status_code, 422)
+
+    def test_run_is_409_when_running_or_request_waiting(self):
+        with mock.patch.object(pending_store, "next_batch", return_value=[{"path": "a"}]):
+            self.store.set_state(RUN_STATUS, {"running": True})
+            self.assertEqual(self.post_run({"kind": "docs"}).status_code, 409)
+            self.store.clear_state(RUN_STATUS)
+            self.store.set_state(RUN_REQUEST, {"mode": "batch", "kind": "docs", "paths": None})
+            self.assertEqual(self.post_run({"kind": "docs"}).status_code, 409)
+
+    def test_run_overwrites_a_stale_request_of_another_mode(self):
+        self.store.set_state(RUN_REQUEST, {"mode": "now"})
+        with mock.patch.object(pending_store, "next_batch", return_value=[{"path": "a"}]):
+            self.assertEqual(self.post_run({"kind": "docs"}).status_code, 202)
+        self.assertEqual(self.store.state[RUN_REQUEST]["mode"], "batch")
+
+    def test_old_mode_body_is_invalid(self):
+        self.assertEqual(self.post_run({"mode": "now"}).status_code, 422)
+
+    def test_pending_endpoints_paginate_and_filter(self):
+        h = self.headers("Tecnología")
+        summary = [{"folder": "1031", "pending": 3, "blocked": 1}]
+        with mock.patch.object(pending_store, "folder_summary", return_value=summary):
+            self.assertEqual(self.client.get("/admin/ingestion/pending/folders?kind=audio", headers=h).json(),
+                             {"folders": summary})
+        page = {"total": 7, "items": [{"path": "a", "blocked": False}]}
+        with mock.patch.object(pending_store, "list_files", return_value=page) as lf:
+            r = self.client.get("/admin/ingestion/pending/files?kind=docs&folder=F&offset=5&limit=10&q=ab", headers=h)
+            self.assertEqual(r.json(), page)
+            lf.assert_called_once_with("docs", "F", offset=5, limit=10, query="ab")
+            self.assertEqual(self.client.get("/admin/ingestion/pending/files?kind=docs&folder=F&limit=101",
+                                             headers=h).status_code, 422)
+            self.assertEqual(self.client.get("/admin/ingestion/pending/files?kind=docs&folder=F&offset=-1",
+                                             headers=h).status_code, 422)
+        self.assertEqual(self.client.get("/admin/ingestion/pending/folders?kind=x", headers=h).status_code, 422)
+
+    def test_reset_failures_is_audited(self):
+        with mock.patch.object(pending_store, "reset_failures") as rf:
+            r = self.client.post("/admin/ingestion/pending/reset", json={"kind": "docs", "paths": ["a", "b"]},
+                                 headers=self.headers("Tecnología"))
+        rf.assert_called_once_with("docs", ["a", "b"])
+        self.assertEqual(r.json(), {"reset": 2})
+        self.assertEqual(self.rbac.audit[-1][0], "ingestion.failures_reset")
 
     def test_report_endpoint_and_refresh(self):
         h = self.headers("Tecnología")
