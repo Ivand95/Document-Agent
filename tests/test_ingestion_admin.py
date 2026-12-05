@@ -21,7 +21,8 @@ from ingestion.ingestion_control import (  # noqa: E402
     RUN_STATUS,
     IngestionController,
 )
-from ingestion.ingestion_report import compare  # noqa: E402
+from ingestion import ingestion_report  # noqa: E402
+from ingestion.ingestion_report import compare, plan_status  # noqa: E402
 from ingestion.sharepoint_sync import SharePointSyncBase  # noqa: E402
 from rbac_fixtures import FakeRBAC  # noqa: E402
 
@@ -118,6 +119,160 @@ class ReportTest(unittest.TestCase):
         info = compare({"a", "b", "c"}, {"a", "z"})
         self.assertEqual((info["remote"], info["indexed"], info["pending"], info["orphans"]), (3, 1, 2, 1))
         self.assertEqual(info["pending_files"], ["b", "c"])
+
+    def test_plan_status_marks_vanished_and_reactivates_returned(self):
+        plan = plan_status({"a", "c"}, {"a": "active", "b": "active", "c": "missing"})
+        self.assertEqual(plan, {"to_missing": ["b"], "to_active": ["c"], "skipped": None})
+
+    def test_plan_status_refuses_when_more_than_30_percent_vanish(self):
+        stored = {f"p{i}": "active" for i in range(10)}
+        plan = plan_status({f"p{i}" for i in range(6)}, stored)
+        self.assertEqual((plan["to_missing"], plan["to_active"]), ([], []))
+        self.assertTrue(plan["skipped"])
+
+    def test_plan_status_small_sets_are_not_guarded(self):
+        plan = plan_status({"a"}, {"a": "active", "b": "active"})
+        self.assertEqual(plan["to_missing"], ["b"])
+        self.assertIsNone(plan["skipped"])
+
+    def test_plan_status_exactly_30_percent_is_allowed(self):
+        stored = {f"p{i}": "active" for i in range(10)}
+        plan = plan_status({f"p{i}" for i in range(7)}, stored)
+        self.assertEqual(len(plan["to_missing"]), 3)
+
+
+class ScanTest(unittest.TestCase):
+    """compute_report with fake syncers, DB helpers, pending store and rpc."""
+
+    def setUp(self):
+        self.docs_items, self.audio_items = [], []
+        self.docs_stored, self.audio_stored = {}, {}
+        self.stale = set()
+        self.folders = {}
+        self.error = None
+        self.rpc = mock.MagicMock()
+        self.pending = mock.MagicMock()
+        test = self
+
+        class Fake:
+            root_folder = ""
+            folder_filter = None
+
+            def __init__(self, download_dir, items_of):
+                self.download_dir, self.items_of = download_dir, items_of
+
+            def list_remote_items(self):
+                if test.error:
+                    raise test.error
+                return [i for i in self.items_of() if not self.folder_filter or self.folder_filter(
+                    ingestion_report.folder_of(i["path"], ingestion_report._prefix(self)))]
+
+            def is_stale(self, item_id, modified):
+                return item_id in test.stale
+
+            def list_subfolders(self):
+                return []
+
+        class Docs(Fake):
+            def __init__(self, download_dir):
+                super().__init__(download_dir, lambda: test.docs_items)
+
+        class Audio(Fake):
+            root_folder = "3CX Recordings"
+
+            def __init__(self, download_dir):
+                super().__init__(download_dir, lambda: test.audio_items)
+
+        stored = {"tbl_docs": lambda: test.docs_stored, "tbl_audio": lambda: test.audio_stored}
+        patches = [
+            mock.patch.dict(sys.modules, {
+                "ingestion.audio_ingestion": mock.Mock(SharePointSync=Audio),
+                "ingestion.indexer": mock.Mock(SharePointSync=Docs),
+            }),
+            mock.patch.object(ingestion_report, "SUPABASE_TABLE", "tbl_docs"),
+            mock.patch.object(ingestion_report, "SUPABASE_AUDIO_TABLE", "tbl_audio"),
+            mock.patch.object(ingestion_report, "db_status_paths", lambda t: dict(stored[t]())),
+            mock.patch.object(ingestion_report, "load_folders", lambda: test.folders),
+            mock.patch.object(ingestion_report, "pending_store", self.pending),
+            mock.patch.object(ingestion_report.global_supabase_client, "schema",
+                              return_value=mock.Mock(rpc=self.rpc)),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    @staticmethod
+    def item(path, item_id=None):
+        return {"path": path, "item_id": item_id or path, "name": path.rsplit("/", 1)[-1],
+                "modified": "2026-01-01T00:00:00Z", "local_path": Path(path)}
+
+    def marks(self):
+        return [c.args for c in self.rpc.call_args_list]
+
+    def test_listing_error_marks_nothing(self):
+        self.docs_stored = {"downloads/a.pdf": "active"}
+        self.error = RuntimeError("graph down")
+        with self.assertRaises(RuntimeError):
+            ingestion_report.compute_report()
+        self.rpc.assert_not_called()
+        self.pending.replace_pending.assert_not_called()
+
+    def test_vanished_file_is_marked_missing_and_returned_one_active(self):
+        self.docs_items = [self.item("downloads/b.pdf")]
+        self.docs_stored = {"downloads/a.pdf": "active", "downloads/b.pdf": "missing"}
+        report = ingestion_report.compute_report()
+        self.assertEqual(self.marks(), [
+            ("set_source_status", {"kind": "docs", "paths": ["downloads/a.pdf"], "status": "missing"}),
+            ("set_source_status", {"kind": "docs", "paths": ["downloads/b.pdf"], "status": "active"}),
+        ])
+        self.assertEqual(report["docs"]["missing"], 1)
+        self.assertEqual(report["audio"]["missing"], 0)
+
+    def test_unselected_folders_are_never_marked(self):
+        base = "downloads_audio/3CX Recordings"
+        self.folders = {"1031": {"enabled": True}, "1032": {"enabled": False}}
+        self.audio_items = [self.item(f"{base}/1031/a.wav")]
+        self.audio_stored = {f"{base}/1031/a.wav": "active", f"{base}/1032/b.wav": "active"}
+        report = ingestion_report.compute_report()
+        self.rpc.assert_not_called()
+        self.assertEqual(report["audio"]["missing"], 0)
+        self.assertEqual(report["audio"]["orphans"], 0)
+
+    def test_modified_indexed_file_is_pending(self):
+        self.docs_items = [self.item("downloads/a.pdf", "ia"), self.item("downloads/new.pdf", "in"),
+                           self.item("downloads/ok.pdf", "io")]
+        self.docs_stored = {"downloads/a.pdf": "active", "downloads/ok.pdf": "active"}
+        self.stale = {"ia"}
+        ingestion_report.compute_report()
+        kind, rows = self.pending.replace_pending.call_args_list[0].args
+        self.assertEqual(kind, "docs")
+        self.assertEqual([r["path"] for r in rows], ["downloads/a.pdf", "downloads/new.pdf"])
+        self.assertEqual(set(rows[0]), {"path", "item_id", "folder", "name", "remote_modified"})
+        self.assertEqual((rows[0]["folder"], rows[0]["remote_modified"]), ("(raíz)", "2026-01-01T00:00:00Z"))
+
+    def test_guard_skip_reason_is_reported_and_nothing_marked(self):
+        self.docs_stored = {f"downloads/p{i}.pdf": "active" for i in range(10)}
+        report = ingestion_report.compute_report()
+        self.rpc.assert_not_called()
+        self.assertTrue(report["docs"]["status_skipped"])
+
+    def test_rpc_paths_go_in_chunks_of_500(self):
+        self.docs_items = [self.item("downloads/keep.pdf")]
+        self.docs_stored = {"downloads/keep.pdf": "active"}
+        self.docs_stored.update({f"downloads/g{i:04d}.pdf": "missing" for i in range(1200)})
+        self.docs_items += [self.item(f"downloads/g{i:04d}.pdf") for i in range(1200)]
+        ingestion_report.compute_report()
+        sizes = [len(a[1]["paths"]) for a in self.marks()]
+        self.assertEqual(sizes, [500, 500, 200])
+
+    def test_report_only_mode_writes_nothing(self):
+        self.docs_items = [self.item("downloads/new.pdf")]
+        self.docs_stored = {"downloads/gone.pdf": "active"}
+        report = ingestion_report.compute_report(apply_changes=False)
+        self.rpc.assert_not_called()
+        self.pending.replace_pending.assert_not_called()
+        self.assertEqual(report["docs"]["pending"], 1)
+        self.assertEqual(report["docs"]["missing"], 1)
 
 
 class FolderSelectionTest(unittest.TestCase):
