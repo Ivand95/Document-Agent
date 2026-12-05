@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_SELECTION, toggleSelection } from "./selection";
+import { MAX_SELECTION, isRunWaiting, toggleSelection } from "./selection";
 
 describe("toggleSelection", () => {
   it("adds until five then ignores", () => {
@@ -19,5 +19,14 @@ describe("toggleSelection", () => {
     toggleSelection(input, "c");
     toggleSelection(input, "a");
     expect(input).toEqual(["a", "b"]);
+  });
+});
+
+describe("isRunWaiting", () => {
+  it("is true only for a batch request", () => {
+    expect(isRunWaiting({ mode: "batch" })).toBe(true);
+    expect(isRunWaiting({ mode: "now" })).toBe(false);
+    expect(isRunWaiting(null)).toBe(false);
+    expect(isRunWaiting(undefined)).toBe(false);
   });
 });

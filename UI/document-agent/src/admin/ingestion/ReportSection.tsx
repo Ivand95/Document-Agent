@@ -9,6 +9,7 @@ import {
   type TargetReport,
 } from "../../utils/api/ingestion";
 import { formatDateTime } from "../format";
+import { isRunWaiting } from "./selection";
 
 const POLL_MS = 30_000;
 
@@ -139,10 +140,10 @@ export const ReportSection = ({ token }: { token: string }) => {
           Carga en curso ({status?.mode === "night" ? "nocturna" : "manual"}) desde {formatDateTime(status?.started_at)}.
         </p>
       )}
-      {!running && request?.mode === "batch" && (
+      {!running && isRunWaiting(request) && (
         <p className="admin-msg admin-msg--warn">
-          Carga manual solicitada ({request.paths?.length ?? "siguientes 5"}
-          {request.paths ? " archivo(s)" : ""}), esperando al indexador…
+          Carga manual solicitada ({request?.paths?.length ?? "siguientes 5"}
+          {request?.paths ? " archivo(s)" : ""}), esperando al indexador…
         </p>
       )}
       {lastRun && (

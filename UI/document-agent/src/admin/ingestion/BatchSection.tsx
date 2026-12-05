@@ -12,7 +12,7 @@ import {
   type PendingFile,
   type PendingFolder,
 } from "../../utils/api/ingestion";
-import { MAX_SELECTION, toggleSelection } from "./selection";
+import { MAX_SELECTION, isRunWaiting, toggleSelection } from "./selection";
 
 const POLL_MS = 30_000;
 const FILTER_DEBOUNCE_MS = 400;
@@ -150,7 +150,7 @@ export const BatchSection = ({ token }: { token: string }) => {
       const [f, r] = await Promise.all([getPendingFolders(token, requested), getIngestionReport(token)]);
       if (kindRef.current !== requested) return;
       setFolders(f.data.folders);
-      setRunActive(!!r.data.status?.running || !!r.data.run_request);
+      setRunActive(!!r.data.status?.running || isRunWaiting(r.data.run_request));
     } catch (e) {
       if (kindRef.current === requested) setMessage({ ok: false, text: apiErrorMessage(e) });
     }

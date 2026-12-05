@@ -71,7 +71,7 @@ export interface IngestionReport {
       setup_error?: string | null;
     };
   } | null;
-  run_request: { mode: string; kind?: IngestionKind; paths?: string[] | null } | null;
+  run_request: { mode: "batch" | "now"; kind?: IngestionKind; paths?: string[] | null } | null;
   report_requested: boolean;
   window: IngestionWindow;
 }
