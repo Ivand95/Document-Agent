@@ -269,11 +269,62 @@ class SharePointSyncBase:
                     yield item, local_path
             url = data.get("@odata.nextLink")
 
+    def _connect(self):
+        """Authenticates and returns (site_id, drive_id)."""
+        self.authenticate()
+        return self.get_site_and_drive()
+
+    def list_remote_items(self):
+        """One dict per valid remote file, without downloading anything."""
+        site_id, drive_id = self._connect()
+        return [
+            {
+                "path": db_key(path),
+                "item_id": item["id"],
+                "name": item["name"],
+                "modified": item["lastModifiedDateTime"],
+                "local_path": path,
+            }
+            for item, path in self.walk_root(site_id, drive_id)
+        ]
+
     def list_remote_paths(self):
         """Local paths of every valid remote file, without downloading anything."""
-        self.authenticate()
-        site_id, drive_id = self.get_site_and_drive()
-        return {db_key(path) for _, path in self.walk_root(site_id, drive_id)}
+        return {item["path"] for item in self.list_remote_items()}
+
+    def is_stale(self, item_id, remote_modified):
+        """True when the indexed copy is outdated. A file with no state entry is not stale."""
+        entry = self.sync_state.get(item_id)
+        if entry is None:
+            return False
+        if entry.get("version") != self.version:
+            return True
+        return dateutil.parser.isoparse(remote_modified) > dateutil.parser.isoparse(entry["modified"])
+
+    def sync_selected(self, rows, force=False):
+        """Makes the given files ([{"item_id", "path"}]) available locally; returns their paths.
+
+        Fetches each item by id (never walks the library) and downloads only when the file is
+        missing, forced or stale. Deletion detection is not involved.
+        """
+        site_id, drive_id = self._connect()
+        available = []
+        for row in rows:
+            local_path = data_dir() / row["path"]
+            try:
+                item = self._get(f"{GRAPH_URL}/sites/{site_id}/drives/{drive_id}/items/{row['item_id']}").json()
+                remote_mod = item["lastModifiedDateTime"]
+                if force or not local_path.exists() or self.is_stale(row["item_id"], remote_mod):
+                    self.download_file(item["@microsoft.graph.downloadUrl"], local_path)
+            except (requests.RequestException, OSError) as e:
+                # Message omits the exception text: it contains the pre-authenticated download URL.
+                status = getattr(getattr(e, "response", None), "status_code", None)
+                print(f"Download failed for {local_path} ({type(e).__name__} {status or ''}); skipping.")
+                self.download_failures += 1
+                continue
+            self._pending[str(local_path)] = (row["item_id"], remote_mod)
+            available.append(local_path)
+        return available
 
     def download_file(self, url, path):
         path.parent.mkdir(parents=True, exist_ok=True)

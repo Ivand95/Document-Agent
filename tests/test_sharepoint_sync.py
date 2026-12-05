@@ -36,6 +36,8 @@ class FakeSync(SharePointSyncBase):
             **kwargs,
         )
         self.tree = tree
+        self.item_fetches = []
+        self.downloads = []
 
     def is_valid_file(self, name):
         return name.endswith(".pdf")
@@ -47,6 +49,13 @@ class FakeSync(SharePointSyncBase):
         return "site", "drive"
 
     def _get(self, url):
+        if "/items/" in url and "/children" not in url:  # single item by id
+            self.item_fetches.append(url)
+            item_id = url.rsplit("/items/", 1)[1]
+            found = next((i for items in self.tree.values() for i in items if i["id"] == item_id), None)
+            if found is None:
+                raise Exception(f"Item '{item_id}' not found")
+            return type("Resp", (), {"json": lambda _: found})()
         if "/root:/" in url:  # folder lookup by path
             name = unquote(url.split("/root:/")[1])
             if name not in self.folder_ids:
@@ -62,6 +71,7 @@ class FakeSync(SharePointSyncBase):
         return Resp()
 
     def download_file(self, url, path):
+        self.downloads.append(url)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(url)
 
@@ -227,6 +237,65 @@ class SharePointSyncTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"INDEXING_DATA_DIR": "/data"}):
             self.assertEqual(db_key(Path("/data/downloads/HR/a.pdf")), "downloads/HR/a.pdf")
             self.assertEqual(db_key(Path("/elsewhere/a.pdf")), "/elsewhere/a.pdf")
+
+    def _select(self, s, item_id, name):
+        return [{"item_id": item_id, "path": db_key(s.download_dir / name)}]
+
+    def test_list_remote_items_returns_modified_and_local_path(self):
+        s = FakeSync({"root": [file_item("1", "a.pdf", "2026-03-01T00:00:00Z"), file_item("2", "b.xyz")]}, self.root)
+        items = s.list_remote_items()
+        local = self.root / "downloads" / "a.pdf"
+        self.assertEqual(
+            items,
+            [{"path": db_key(local), "item_id": "1", "name": "a.pdf", "modified": "2026-03-01T00:00:00Z", "local_path": local}],
+        )
+        self.assertEqual(s.downloads, [])
+        self.assertEqual(s.list_remote_paths(), {db_key(local)})
+
+    def test_file_on_disk_without_state_is_not_stale_and_not_downloaded(self):
+        s = FakeSync({"root": [file_item("1", "a.pdf")]}, self.root)
+        local = s.download_dir / "a.pdf"
+        local.parent.mkdir(parents=True)
+        local.write_text("old")
+        self.assertFalse(s.is_stale("1", "2026-01-01T00:00:00Z"))
+        self.assertEqual(s.sync_selected(self._select(s, "1", "a.pdf")), [local])
+        self.assertEqual(s.downloads, [])
+        s.commit(local)  # registered in _pending
+        self.assertIn("1", s.sync_state)
+
+    def test_stale_when_remote_is_newer_or_version_differs(self):
+        s = FakeSync({"root": []}, self.root, version="1")
+        s.sync_state["1"] = {"modified": "2026-01-01T00:00:00Z", "path": "x", "version": "1"}
+        self.assertFalse(s.is_stale("1", "2026-01-01T00:00:00Z"))
+        self.assertTrue(s.is_stale("1", "2026-01-02T00:00:00Z"))
+        s.sync_state["1"]["version"] = "0"
+        self.assertTrue(s.is_stale("1", "2026-01-01T00:00:00Z"))
+        self.assertFalse(s.is_stale("unknown", "2030-01-01T00:00:00Z"))
+
+    def test_sync_selected_downloads_missing_file_only(self):
+        tree = {"root": [file_item("1", "a.pdf"), file_item("2", "b.pdf")]}
+        s = FakeSync(tree, self.root)
+        rows = self._select(s, "1", "a.pdf")
+        self.assertEqual(s.sync_selected(rows), [s.download_dir / "a.pdf"])
+        self.assertEqual(s.downloads, ["https://download/1"])  # b.pdf untouched
+        self.assertTrue(all("/children" not in u for u in s.item_fetches))
+        self.assertEqual(s.removed, [])
+        s.sync_selected(rows)  # now on disk with no state: no second download
+        self.assertEqual(len(s.downloads), 1)
+        s.sync_selected(rows, force=True)
+        self.assertEqual(len(s.downloads), 2)
+
+    def test_sync_selected_skips_failed_download_and_counts_it(self):
+        class Failing(FakeSync):
+            def download_file(self, url, path):
+                raise requests.HTTPError("boom https://download/1", response=DownloadTest.response(503))
+
+        s = Failing({"root": [file_item("1", "a.pdf")]}, self.root)
+        with mock.patch("builtins.print") as printed:
+            self.assertEqual(s.sync_selected(self._select(s, "1", "a.pdf")), [])
+        self.assertEqual(s.download_failures, 1)
+        self.assertNotIn("https://download", str(printed.call_args_list))
+        self.assertEqual(s._pending, {})
 
 
 if __name__ == "__main__":
