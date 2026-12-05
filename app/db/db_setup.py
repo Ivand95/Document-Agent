@@ -243,6 +243,9 @@ def check_search_ready(client=global_supabase_client):
         f"table {SUPABASE_SCHEMA}.capability_operations": lambda: schema.table("capability_operations")
         .select("operation,command").limit(1).execute(),
         f"table {SUPABASE_SCHEMA}.llm_models": lambda: schema.table("llm_models").select("id").limit(1).execute(),
+        # Files found in the source and not indexed yet (batch ingestion)
+        f"table {SUPABASE_SCHEMA}.ingestion_pending": lambda: schema.table("ingestion_pending")
+        .select("path").limit(1).execute(),
     }
     problems = []
     for what, call in checks.items():
