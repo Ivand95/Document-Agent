@@ -156,7 +156,13 @@ def run_batches(kinds=("docs", "audio"), should_continue=None, process=process_b
             outcome = process(kind, rows)
             result["batches"] += 1
             result["indexed"] += len(outcome.indexed)
-            if outcome.failed:
+            # nothing indexed, nothing failed, rows still pending: the batch made no
+            # progress (e.g. child exited without reporting). Count it as failed and skip
+            # its files this run, but charge no file.
+            no_progress = not outcome.failed and not outcome.indexed and bool(outcome.unprocessed)
+            if no_progress:
+                failed_this_run.update(outcome.unprocessed)
+            if outcome.failed or no_progress:
                 result["failed_batches"] += 1
                 consecutive += 1
                 if outcome.failed_path is not None:

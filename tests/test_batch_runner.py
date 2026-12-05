@@ -125,6 +125,11 @@ def make_process(store, script=None):
         paths = [f["path"] for f in files]
         if "setup" in step:
             return batch_runner.BatchOutcome(kind, unprocessed=paths, setup_error=step["setup"])
+        if step.get("noprogress"):
+            return batch_runner.BatchOutcome(kind, unprocessed=paths)
+        if step.get("partial"):
+            store.rows[kind] = [r for r in store.rows[kind] if r["path"] != paths[0]]
+            return batch_runner.BatchOutcome(kind, indexed=paths[:1], unprocessed=paths[1:])
         if step.get("fail_first"):
             step = {"fail": paths[0]}
         if "fail" in step:
@@ -214,6 +219,34 @@ def test_failed_batches_of_one_kind_count_with_the_next_kind():
     assert result["stopped"] == "repeated_failures"
     assert [c[0] for c in proc.calls] == ["docs", "docs", "audio"]
     assert result["failed_files"] == ["d1", "d2", "a1"]
+
+
+def test_no_progress_batch_is_a_failed_batch_and_stops_after_three():
+    st = FakeStore(docs=[f"d{i}" for i in range(20)], audio=["a1"])
+    proc = make_process(st, [{"noprogress": True}] * 10)
+    result = batch_runner.run_batches(process=proc, store=st)
+    assert result["stopped"] == "repeated_failures"
+    assert result["failed_batches"] == 3 and len(proc.calls) == 3
+    assert all(c[0] == "docs" for c in proc.calls)
+
+
+def test_no_progress_batch_files_are_excluded_but_nobody_is_charged():
+    st = FakeStore(docs=[f"d{i}" for i in range(7)])
+    proc = make_process(st, [{"noprogress": True}])
+    result = batch_runner.run_batches(kinds=("docs",), process=proc, store=st)
+    first = set(proc.calls[0][1])
+    assert first == {"d0", "d1", "d2", "d3", "d4"}
+    assert ("docs", first) in st.excludes
+    assert set(proc.calls[1][1]).isdisjoint(first)
+    assert result["failed_files"] == [] and result["failed_batches"] == 1
+
+
+def test_partial_progress_is_not_a_failed_batch():
+    st = FakeStore(docs=[f"d{i}" for i in range(20)])
+    proc = make_process(st, [{"partial": True}] * 5)
+    result = batch_runner.run_batches(kinds=("docs",), process=proc, store=st)
+    assert result["stopped"] is None and result["failed_batches"] == 0
+    assert result["failed_files"] == [] and len(proc.calls) > 5
 
 
 def test_manual_with_given_paths_processes_one_batch():
