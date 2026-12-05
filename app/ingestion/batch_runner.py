@@ -1,5 +1,6 @@
 """Index one batch of pending files (one type) in a killable child process."""
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -11,6 +12,17 @@ def FILE_TIMEOUT_SECONDS() -> float:
     return float(os.getenv("INGESTION_FILE_TIMEOUT_SECONDS", "1800"))
 
 
+_URL = re.compile(r"https?://\S+")
+MAX_ERROR_CHARS = 300
+
+
+def sanitize_error(text) -> str:
+    """Error text safe to store: URLs (may be pre-authenticated) scrubbed, one line, capped."""
+    text = _URL.sub("<url>", str(text))
+    text = " ".join(text.split())
+    return text[:MAX_ERROR_CHARS]
+
+
 @dataclass
 class BatchOutcome:
     kind: str
@@ -18,10 +30,11 @@ class BatchOutcome:
     failed_path: str | None = None
     error: str | None = None
     unprocessed: list[str] = field(default_factory=list)
+    setup_error: str | None = None  # batch failed before any file: not charged to a file
 
     @property
     def failed(self) -> bool:
-        return self.failed_path is not None
+        return self.failed_path is not None or self.setup_error is not None
 
 
 def _build(kind: str):
@@ -50,8 +63,12 @@ def _build(kind: str):
 def _worker(send, kind: str, files: list[dict], force: bool) -> None:
     from ingestion.sharepoint_sync import data_dir
 
-    syncer, index = _build(kind)
-    available = {str(p) for p in syncer.sync_selected(files, force)}
+    try:
+        syncer, index = _build(kind)
+        available = {str(p) for p in syncer.sync_selected(files, force)}
+    except Exception as e:
+        send("setup_failed", sanitize_error(f"{type(e).__name__}: {e}"))
+        return
     for row in files:
         path = row["path"]
         local = data_dir() / path
@@ -62,7 +79,7 @@ def _worker(send, kind: str, files: list[dict], force: bool) -> None:
         try:
             ok = index(local)
         except Exception as e:  # one bad file must not hide its reason
-            send("fail", path, f"{type(e).__name__}: {e}")
+            send("fail", path, sanitize_error(f"{type(e).__name__}: {e}"))
             return
         if not ok:
             send("fail", path, "indexing failed")
@@ -80,7 +97,7 @@ def process_batch(kind: str, files: list[dict], force: bool = False, runner=run_
     timeout = FILE_TIMEOUT_SECONDS()
     indexed: list[str] = []
     started: str | None = None
-    failed_path = error = None
+    failed_path = error = setup_error = None
 
     for message in runner(_worker, (kind, files, force), timeout):
         tag = message[0]
@@ -89,13 +106,19 @@ def process_batch(kind: str, files: list[dict], force: bool = False, runner=run_
         elif tag == "ok":
             indexed.append(message[1])
         elif tag == "fail":
-            failed_path, error = message[1], message[2]
-        elif tag == "timeout":
-            failed_path = started or (paths[0] if paths else None)
-            error = f"timeout after {_seconds(timeout)}s"
-        elif tag == "crashed":
-            failed_path = started or (paths[0] if paths else None)
-            error = f"worker crashed (exit {message[1]})"
+            failed_path, error = message[1], sanitize_error(message[2])
+        elif tag == "setup_failed":
+            setup_error = sanitize_error(message[1])
+        elif tag in ("timeout", "crashed"):
+            if tag == "timeout":
+                reason = f"timeout after {_seconds(timeout)}s"
+            else:
+                reason = f"worker crashed (exit {message[1]})"
+            if started is None:
+                # only setup and downloads happen before the first start: not a file's fault
+                setup_error = f"{reason} before first file"
+            else:
+                failed_path, error = started, reason
     # A "start" never answered by ok/fail (crash/timeout) is already covered above.
 
     done = set(indexed) | ({failed_path} if failed_path else set())
@@ -105,9 +128,10 @@ def process_batch(kind: str, files: list[dict], force: bool = False, runner=run_
         failed_path=failed_path,
         error=error,
         unprocessed=[p for p in paths if p not in done],
+        setup_error=setup_error,
     )
     if indexed:
         pending_store.clear(kind, indexed)
-    if outcome.failed:
+    if failed_path is not None:
         pending_store.record_failure(kind, failed_path, error)
     return outcome

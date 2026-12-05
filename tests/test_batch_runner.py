@@ -55,12 +55,39 @@ def test_timeout_fails_the_started_file(store, monkeypatch):
     assert store["failure"] == [("docs", "b", "timeout after 30s")]
 
 
-def test_crash_before_any_start_fails_first_file(store):
+def test_crash_before_any_start_is_a_setup_error_not_charged_to_a_file(store):
     out = batch_runner.process_batch("docs", files("a", "b"), runner=scripted(("crashed", -9)))
-    assert out.failed_path == "a" and out.error == "worker crashed (exit -9)"
-    assert out.indexed == [] and out.unprocessed == ["b"]
-    assert store["failure"] == [("docs", "a", "worker crashed (exit -9)")]
-    assert store["clear"] == []
+    assert out.failed and out.failed_path is None
+    assert out.setup_error == "worker crashed (exit -9) before first file"
+    assert out.indexed == [] and out.unprocessed == ["a", "b"]
+    assert store["failure"] == [] and store["clear"] == []
+
+
+def test_setup_failed_message_is_not_charged_to_a_file(store):
+    out = batch_runner.process_batch("docs", files("a", "b"), runner=scripted(("setup_failed", "HTTPError: 503")))
+    assert out.failed and out.failed_path is None and out.setup_error == "HTTPError: 503"
+    assert out.unprocessed == ["a", "b"]
+    assert store["failure"] == []
+
+
+def test_timeout_before_any_start_is_a_setup_error(store, monkeypatch):
+    monkeypatch.setenv("INGESTION_FILE_TIMEOUT_SECONDS", "30")
+    out = batch_runner.process_batch("docs", files("a"), runner=scripted(("timeout",)))
+    assert out.setup_error == "timeout after 30s before first file" and out.failed_path is None
+    assert out.unprocessed == ["a"] and store["failure"] == []
+
+
+def test_sanitize_error_scrubs_urls_collapses_lines_and_caps():
+    raw = "HTTPError: 403 for https://x.sharepoint.com/dl?tempauth=SECRET&a=b\nline2"
+    clean = batch_runner.sanitize_error(raw)
+    assert "SECRET" not in clean and "<url>" in clean and "\n" not in clean
+    assert len(batch_runner.sanitize_error("x" * 1000)) == 300
+
+
+def test_failure_text_is_sanitized_before_recording(store):
+    runner = scripted(("start", "a"), ("fail", "a", "bad https://h/f?sig=SECRET"))
+    out = batch_runner.process_batch("docs", files("a"), runner=runner)
+    assert out.error == "bad <url>" and store["failure"] == [("docs", "a", "bad <url>")]
 
 
 def test_download_failed_file_is_a_failure(store):
