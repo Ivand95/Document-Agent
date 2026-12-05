@@ -57,7 +57,9 @@ DEFAULTS.update({
     "llm_usage": lambda: {"at": _now(), "user_id": None, "agent_key": None, "capability_key": None, "tokens_in": 0,
                           "tokens_out": 0, "cost_usd": None, "cost_source": None, "outcome": "ok"},
 })
+DEFAULTS["ingestion_pending"] = lambda: {"failures": 0, "last_error": None, "updated_at": _now()}
 UNIQUE = {
+    "ingestion_pending": [("kind", "path")],
     "capabilities": [("key",)],
     "capability_operations": [("capability_id", "operation")],
     "connections": [("capability_id", "name")],
@@ -82,6 +84,7 @@ class Query:
         self.filters = []
         self.action, self.payload, self.fields = "select", None, "*"
         self.count, self.window = None, None
+        self.orders = []
 
     # building
     def select(self, fields="*", count=None, **_):
@@ -150,7 +153,9 @@ class Query:
 
         return Negated()
 
-    def order(self, *_, **__):
+    def order(self, column=None, desc=False, **_):
+        if column:
+            self.orders.append((column, desc))
         return self
 
     def range(self, start, end):
@@ -182,6 +187,8 @@ class Query:
         rows = self.db.tables.setdefault(self.table, [])
         if self.action == "select":
             matches = self._matches()
+            for column, desc in reversed(self.orders):  # stable sorts: the first order() is the primary key
+                matches.sort(key=lambda r: (r.get(column) is None, str(r.get(column))), reverse=desc)
             page = matches[slice(*self.window)] if self.window else matches
             return mock.Mock(data=[self._project(r) for r in page], count=len(matches) if self.count else None)
         if self.action in ("insert", "upsert"):
