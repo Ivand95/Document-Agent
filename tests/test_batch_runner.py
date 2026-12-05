@@ -94,3 +94,156 @@ def test_download_failed_file_is_a_failure(store):
     runner = scripted(("start", "a"), ("fail", "a", "download failed"), ("end",))
     out = batch_runner.process_batch("docs", files("a", "b"), runner=runner)
     assert out.error == "download failed" and out.unprocessed == ["b"]
+
+
+# ---- batch loop ----
+
+class FakeStore:
+    """Pending rows per kind; process() fakes remove indexed paths. Records next_batch excludes."""
+
+    def __init__(self, **by_kind):
+        self.rows = {k: [{"path": p, "item_id": f"id-{p}"} for p in v] for k, v in by_kind.items()}
+        self.excludes = []
+
+    def next_batch(self, kind, size=5, exclude=frozenset()):
+        self.excludes.append((kind, set(exclude)))
+        return [r for r in self.rows.get(kind, []) if r["path"] not in exclude][:size]
+
+    def get_files(self, kind, paths):
+        by_path = {r["path"]: r for r in self.rows.get(kind, [])}
+        return [by_path[p] for p in paths if p in by_path]
+
+
+def make_process(store, script=None):
+    """script: list of per-call dicts {fail: path} / {setup: text}; default all clean."""
+    calls = []
+    script = list(script or [])
+
+    def process(kind, files, force=False):
+        calls.append((kind, [f["path"] for f in files], force))
+        step = script.pop(0) if script else {}
+        paths = [f["path"] for f in files]
+        if "setup" in step:
+            return batch_runner.BatchOutcome(kind, unprocessed=paths, setup_error=step["setup"])
+        if step.get("fail_first"):
+            step = {"fail": paths[0]}
+        if "fail" in step:
+            bad = step["fail"]
+            idx = paths.index(bad)
+            done = paths[:idx]
+            store.rows[kind] = [r for r in store.rows[kind] if r["path"] not in done]
+            return batch_runner.BatchOutcome(kind, indexed=done, failed_path=bad, error="boom", unprocessed=paths[idx + 1:])
+        store.rows[kind] = [r for r in store.rows[kind] if r["path"] not in paths]
+        return batch_runner.BatchOutcome(kind, indexed=paths)
+
+    process.calls = calls
+    return process
+
+
+def test_runs_batches_until_nothing_is_pending():
+    st = FakeStore(docs=[f"d{i}" for i in range(7)], audio=["a1"])
+    proc = make_process(st)
+    result = batch_runner.run_batches(process=proc, store=st)
+    assert result == {"batches": 3, "indexed": 8, "failed_batches": 0, "stopped": None, "failed_files": []}
+    assert [c[0] for c in proc.calls] == ["docs", "docs", "audio"]
+    assert all(len(c[1]) <= 5 for c in proc.calls)
+
+
+def test_nothing_pending_ends_cleanly():
+    st = FakeStore()
+    proc = make_process(st)
+    result = batch_runner.run_batches(process=proc, store=st)
+    assert result["batches"] == 0 and result["stopped"] is None and proc.calls == []
+
+
+def test_window_closing_during_a_batch_lets_it_finish_but_starts_no_next():
+    st = FakeStore(docs=[f"d{i}" for i in range(10)])
+    proc = make_process(st)
+    answers = iter([True, False])
+    result = batch_runner.run_batches(should_continue=lambda: next(answers), process=proc, store=st)
+    assert len(proc.calls) == 1 and len(proc.calls[0][1]) == 5
+    assert result["batches"] == 1 and result["indexed"] == 5
+    assert result["stopped"] == "window_closed"
+
+
+def test_failed_file_is_not_retried_in_the_same_run():
+    st = FakeStore(docs=["d1", "d2", "d3"])
+    proc = make_process(st, [{"fail": "d2"}])
+    result = batch_runner.run_batches(kinds=("docs",), process=proc, store=st)
+    assert result["failed_files"] == ["d2"] and result["failed_batches"] == 1
+    assert ("docs", {"d2"}) in st.excludes
+    assert [c[1] for c in proc.calls] == [["d1", "d2", "d3"], ["d3"]]
+    assert result["batches"] == 2 and result["indexed"] == 2
+
+
+def test_three_consecutive_failed_batches_stop_everything_including_other_kinds():
+    st = FakeStore(docs=[f"d{i}" for i in range(20)], audio=["a1"])
+    proc = make_process(st, [{"fail": "d0"}, {"fail": "d1"}, {"fail": "d2"}])
+    result = batch_runner.run_batches(process=proc, store=st)
+    assert result["stopped"] == "repeated_failures"
+    assert result["failed_batches"] == 3 and result["batches"] == 3
+    assert result["failed_files"] == ["d0", "d1", "d2"]
+    assert all(c[0] == "docs" for c in proc.calls)
+
+
+def test_clean_batch_resets_the_failure_counter():
+    st = FakeStore(docs=[f"d{i}" for i in range(40)])
+    # fail, fail, ok, fail, fail: never 3 in a row, so the run keeps going to the end
+    script = [{"fail_first": True}, {"fail_first": True}, {}, {"fail_first": True}, {"fail_first": True}]
+    proc = make_process(st, script)
+    result = batch_runner.run_batches(kinds=("docs",), process=proc, store=st)
+    assert result["stopped"] is None
+    assert result["failed_batches"] == 4
+    assert len(proc.calls) > 5
+
+
+def test_setup_error_batch_counts_toward_three_and_does_not_poison_exclude():
+    st = FakeStore(docs=["d1", "d2"])
+    proc = make_process(st, [{"setup": "auth down"}] * 5)
+    result = batch_runner.run_batches(process=proc, store=st)
+    assert result["stopped"] == "repeated_failures"
+    assert result["failed_batches"] == 3 and len(proc.calls) == 3
+    assert result["failed_files"] == []
+    assert all(None not in ex for _, ex in st.excludes)
+
+
+def test_failed_batches_of_one_kind_count_with_the_next_kind():
+    st = FakeStore(docs=["d1", "d2"], audio=["a1", "a2"])
+    proc = make_process(st, [{"fail": "d1"}, {"fail": "d2"}, {"fail": "a1"}])
+    result = batch_runner.run_batches(process=proc, store=st)
+    assert result["stopped"] == "repeated_failures"
+    assert [c[0] for c in proc.calls] == ["docs", "docs", "audio"]
+    assert result["failed_files"] == ["d1", "d2", "a1"]
+
+
+def test_manual_with_given_paths_processes_one_batch():
+    st = FakeStore(docs=["d1", "d2", "d3"])
+    proc = make_process(st)
+    result = batch_runner.run_manual("docs", ["d1", "gone", "d3"], force=True, process=proc, store=st)
+    assert proc.calls == [("docs", ["d1", "d3"], True)]
+    assert result == {"batches": 1, "indexed": 2, "failed_files": [], "stopped": None, "setup_error": None}
+
+
+def test_manual_without_paths_takes_next_five():
+    st = FakeStore(docs=[f"d{i}" for i in range(8)])
+    proc = make_process(st)
+    result = batch_runner.run_manual("docs", None, process=proc, store=st)
+    assert [len(c[1]) for c in proc.calls] == [5]
+    assert result["indexed"] == 5 and result["batches"] == 1
+
+
+def test_manual_with_nothing_pending_or_only_stale_paths_runs_nothing():
+    st = FakeStore(docs=["d1"])
+    proc = make_process(st)
+    assert batch_runner.run_manual("docs", ["gone"], process=proc, store=st)["batches"] == 0
+    assert batch_runner.run_manual("audio", None, process=proc, store=st)["batches"] == 0
+    assert proc.calls == []
+
+
+def test_manual_reports_failure_and_setup_error():
+    st = FakeStore(docs=["d1", "d2"])
+    proc = make_process(st, [{"fail": "d2"}, {"setup": "auth down"}])
+    r = batch_runner.run_manual("docs", None, process=proc, store=st)
+    assert r["failed_files"] == ["d2"] and r["indexed"] == 1 and r["setup_error"] is None
+    r = batch_runner.run_manual("docs", None, process=proc, store=st)
+    assert r["failed_files"] == [] and r["setup_error"] == "auth down"

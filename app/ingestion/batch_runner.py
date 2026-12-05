@@ -135,3 +135,51 @@ def process_batch(kind: str, files: list[dict], force: bool = False, runner=run_
     if failed_path is not None:
         pending_store.record_failure(kind, failed_path, error)
     return outcome
+
+
+MAX_FAILED_BATCHES = 3
+
+
+def run_batches(kinds=("docs", "audio"), should_continue=None, process=process_batch, store=pending_store) -> dict:
+    """Nightly loop. The window is checked only between batches; a started batch always finishes."""
+    result = {"batches": 0, "indexed": 0, "failed_batches": 0, "stopped": None, "failed_files": []}
+    failed_this_run: set[str] = set()
+    consecutive = 0
+    for kind in kinds:
+        while True:
+            rows = store.next_batch(kind, exclude=failed_this_run)
+            if not rows:
+                break
+            if should_continue is not None and not should_continue():
+                result["stopped"] = "window_closed"
+                return result
+            outcome = process(kind, rows)
+            result["batches"] += 1
+            result["indexed"] += len(outcome.indexed)
+            if outcome.failed:
+                result["failed_batches"] += 1
+                consecutive += 1
+                if outcome.failed_path is not None:
+                    failed_this_run.add(outcome.failed_path)
+                    result["failed_files"].append(outcome.failed_path)
+                if consecutive >= MAX_FAILED_BATCHES:
+                    result["stopped"] = "repeated_failures"
+                    return result
+            else:
+                consecutive = 0
+    return result
+
+
+def run_manual(kind: str, paths: list[str] | None, force: bool = False, process=process_batch, store=pending_store) -> dict:
+    """One batch on demand; ignores the nightly window."""
+    rows = store.next_batch(kind) if paths is None else store.get_files(kind, paths)
+    result = {"batches": 0, "indexed": 0, "failed_files": [], "stopped": None, "setup_error": None}
+    if not rows:
+        return result
+    outcome = process(kind, rows, force)
+    result["batches"] = 1
+    result["indexed"] = len(outcome.indexed)
+    if outcome.failed_path is not None:
+        result["failed_files"].append(outcome.failed_path)
+    result["setup_error"] = outcome.setup_error
+    return result
