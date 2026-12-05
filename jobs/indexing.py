@@ -28,7 +28,7 @@ def run_all(force=False, target="both", audio_folder=None, should_continue=None)
 
 def report():
     """Read-only: compares files in SharePoint against files that have chunks in the DB."""
-    data = compute_report()
+    data = compute_report(apply_changes=False)
     for name in ("docs", "audio"):
         info = data[name]
         print(

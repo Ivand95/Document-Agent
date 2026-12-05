@@ -141,6 +141,35 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(len(plan["to_missing"]), 3)
 
 
+class DbStatusPathsTest(unittest.TestCase):
+    """The real db_status_paths against a spy client returning PostgREST-shaped rows."""
+
+    def run_with(self, rows):
+        selects, ranges = [], []
+        query = mock.MagicMock()
+        query.select.side_effect = lambda f: selects.append(f) or query
+        query.range.side_effect = lambda a, b: ranges.append((a, b)) or query
+        query.execute.side_effect = lambda: mock.Mock(data=rows[ranges[-1][0]:ranges[-1][1] + 1])
+        client = mock.Mock()
+        client.schema.return_value.table.return_value = query
+        with mock.patch.object(ingestion_report, "global_supabase_client", client):
+            result = ingestion_report.db_status_paths("chunks")
+        return result, selects, ranges
+
+    def test_select_reads_status_from_metadata_and_merges_pages(self):
+        rows = [{"filepath": "a", "source_status": "missing"}] * 600
+        rows += [{"filepath": "a", "source_status": "active"}]  # any active chunk wins over missing
+        rows += [{"filepath": f"p{i}", "source_status": "missing"} for i in range(500)]
+        rows += [{"filepath": "legacy"}, {"filepath": None, "source_status": "active"}]
+        result, selects, ranges = self.run_with(rows)
+        self.assertEqual(set(selects), {"metadata->>filepath,metadata->>source_status"})
+        self.assertEqual(ranges, [(0, 999), (1000, 1999)])
+        self.assertEqual(result["a"], "active")
+        self.assertEqual(result["p7"], "missing")
+        self.assertEqual(result["legacy"], "active")  # no status stored yet: treated as active
+        self.assertEqual(len(result), 502)
+
+
 class ScanTest(unittest.TestCase):
     """compute_report with fake syncers, DB helpers, pending store and rpc."""
 

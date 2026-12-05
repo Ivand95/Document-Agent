@@ -45,7 +45,7 @@ def db_status_paths(table) -> dict:
         rows = (
             global_supabase_client.schema(SUPABASE_SCHEMA)
             .table(table)
-            .select("metadata->>filepath,source_status")
+            .select("metadata->>filepath,metadata->>source_status")
             .range(start, start + page - 1)
             .execute()
             .data
