@@ -2,7 +2,8 @@
 
 Upload (any tool admin) -> validation (package.py) -> the manifest's tests run in the tool-runner, with
 ctx.llm answered from each test's `llm_responses` (no model is called) -> status `validated` or `failed`
--> approval by a tool admin other than the uploader (also enforced by the database) -> the version
+-> approval by a tool admin other than the uploader (also enforced by the database; a version with risky
+imports or calls, package.risky_notes, needs a super_admin) -> the version
 becomes the capability's active version: its manifest sets the name, description, data class and the
 `run` operation's schema. Any new upload is a new version that needs approval again; rollback makes an
 earlier approved version active. Enabling the capability and granting it stay in /admin/capabilities
@@ -18,7 +19,7 @@ import asyncio
 import functools
 import logging
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import jsonschema
 
@@ -26,6 +27,7 @@ from capabilities import configs, gateway
 from capabilities import registry as capability_registry
 from capabilities.catalog import data_class_rank
 from capabilities.code_tools import run_tokens, runner_client
+from capabilities.code_tools import package as package_checks
 from capabilities.code_tools.package import Package
 from capabilities.gateway import CapabilityError
 from capabilities.registry import Capability, Operation
@@ -43,6 +45,8 @@ LIST_FIELDS = ("id,capability_id,version,manifest,sha256,status,report,uploaded_
                "reviewed_by_user,reviewed_by,reviewed_at,review_note,self_approved")
 CALLBACK_ENV = "CODE_TOOLS_CALLBACK_URL"
 TOOL_ERROR = "La herramienta de código falló."
+RISKY_NEEDS_SUPER_ADMIN = ("Esta versión usa importaciones o llamadas de riesgo (os, subprocess, eval...): solo un "
+                           "super administrador puede aprobarla.")
 
 
 class NotAllowed(Exception):
@@ -125,7 +129,9 @@ def upload(package: Package, user_id: str | None, by: str) -> dict:
     row = _db().table(TABLE).insert({
         "capability_id": capability["id"], "version": max((v["version"] for v in versions), default=0) + 1,
         "manifest": manifest, "files": package.files, "sha256": package.sha256, "status": "pending",
-        "report": {"warnings": package.warnings}, "uploaded_by_user": user_id, "uploaded_by": by,
+        "report": {"warnings": package.warnings,
+                   "super_admin_required": bool(package_checks.risky_notes(package.files))},
+        "uploaded_by_user": user_id, "uploaded_by": by,
     }).execute().data[0]
     return {k: v for k, v in row.items() if k != "files"}
 
@@ -159,6 +165,78 @@ async def run_tests(version_id) -> dict:
     status = "validated" if all(r["ok"] for r in results) else "failed"
     updated = _update_version(version_id, {"status": status, "report": {**version["report"], "tests": results}})
     return {k: v for k, v in updated.items() if k != "files"}
+
+
+# --- Automatic retests -----------------------------------------------------------------------------------
+# A version left pending because the runner was down is tested again by the API itself: RETRY_AFTER seconds
+# after its upload (or its last attempt), up to MAX_RETRIES times. After that, only by hand
+# (POST /admin/code-tools/versions/{id}/test). Attempts are kept in report.retry.
+RETRY_AFTER_ENV, MAX_RETRIES_ENV = "CODE_TOOLS_RETRY_AFTER_SECONDS", "CODE_TOOLS_MAX_RETRIES"
+RETRY_SWEEP_SECONDS = 60
+SYSTEM = {"sub": "system"}  # the audit log's actor for automatic retests
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return max(0, int(os.getenv(name, str(default))))
+    except ValueError:
+        return default
+
+
+def _when(value) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.astimezone()
+
+
+def due_for_retry(now: datetime | None = None) -> list[dict]:
+    """Pending versions whose next automatic retest is due."""
+    now = now or datetime.now().astimezone()
+    after, limit = timedelta(seconds=_env_int(RETRY_AFTER_ENV, 300)), _env_int(MAX_RETRIES_ENV, 3)
+    due = []
+    for version in _db().table(TABLE).select(LIST_FIELDS).eq("status", "pending").execute().data:
+        retry = (version.get("report") or {}).get("retry") or {}
+        last = _when(retry.get("last_at") or version.get("uploaded_at"))
+        if (retry.get("attempts") or 0) < limit and last is not None and now - last >= after:
+            due.append(version)
+    return due
+
+
+async def retry_pending(now: datetime | None = None) -> list[dict]:
+    """Tests the due pending versions again; the attempt is recorded before the run, so a crash counts."""
+    from rbac import audit
+
+    now = now or datetime.now().astimezone()
+    results = []
+    for version in await asyncio.to_thread(due_for_retry, now):
+        report = version.get("report") or {}
+        attempts = ((report.get("retry") or {}).get("attempts") or 0) + 1
+        await asyncio.to_thread(_update_version, version["id"],
+                                {"report": {**report, "retry": {"attempts": attempts, "last_at": now.isoformat()}}})
+        tested = await run_tests(version["id"])
+        capability = await asyncio.to_thread(capability_registry.get_capability, version["capability_id"])
+        await asyncio.to_thread(
+            audit.record, SYSTEM, "code_tool.test", "capability",
+            capability["key"] if capability else str(version["capability_id"]),
+            outcome="ok" if tested["status"] == "validated" else "error",
+            details={"version": version["version"], "status": tested["status"], "automatic": True,
+                     "attempt": attempts})
+        results.append(tested)
+    return results
+
+
+async def run_retry_loop() -> None:
+    """Started with the API: retests pending versions every RETRY_SWEEP_SECONDS."""
+    while True:
+        await asyncio.sleep(RETRY_SWEEP_SECONDS)
+        try:
+            await retry_pending()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Automatic retest of pending code tool versions failed")
 
 
 def _output_problem(manifest: dict, output) -> str | None:
@@ -195,12 +273,15 @@ def approve(version_id, reviewer_id: str | None, by: str, note: str | None = Non
             super_admin: bool = False) -> dict:
     """Approves a validated version and makes it the active one. super_admin: the reviewer holds the
     super_admin role (they may approve their own upload when self-approval is enabled)."""
-    version = get_version(version_id)
+    version = get_version(version_id, with_files=True)
     if version is None:
         raise NotAllowed("Versión no encontrada.", status=404)
     self_review = _review(version, reviewer_id, super_admin)
     if version["status"] != "validated":
         raise NotAllowed("Solo se aprueba una versión validada (pruebas superadas).")
+    if not super_admin and package_checks.risky_notes(version["files"]):
+        raise NotAllowed(RISKY_NEEDS_SUPER_ADMIN, status=403)
+    version = {k: v for k, v in version.items() if k != "files"}
     try:
         check_model(version["manifest"])
     except ValueError as e:

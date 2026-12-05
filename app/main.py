@@ -17,6 +17,7 @@ from api import attachments as chat_attachments, auth, chat, me  # noqa: E402
 from api import conversations as chat_conversations  # noqa: E402
 from api import reports as report_files  # noqa: E402
 from api.internal import code_tools as internal_code_tools  # noqa: E402
+from api.admin import agent_models as admin_agent_models  # noqa: E402
 from api.admin import audit as admin_audit  # noqa: E402
 from api.admin import capabilities as admin_capabilities  # noqa: E402
 from api.admin import code_tools as admin_code_tools  # noqa: E402
@@ -27,6 +28,7 @@ from api.admin import prompt_tools as admin_prompt_tools  # noqa: E402
 from api.admin import rbac as admin_rbac  # noqa: E402
 from api.admin import skills as admin_skills  # noqa: E402
 from api.admin import users as admin_users  # noqa: E402
+from capabilities.code_tools import service as code_tools_service  # noqa: E402
 from capabilities.registry import sync_native_tools  # noqa: E402
 from conversations import manager as conversation_manager, service as conversation_service  # noqa: E402
 from agents.reports import render as report_render  # noqa: E402
@@ -63,7 +65,10 @@ async def lifespan(_app: FastAPI):
     else:
         log.warning("CAPABILITY_SECRET_KEY is not set: reports are answered in the chat only (no files)")
     report_sweeper = asyncio.create_task(report_service.run_sweeper())
+    # Code tool versions left pending because the runner was down are tested again automatically
+    code_tool_retries = asyncio.create_task(code_tools_service.run_retry_loop())
     yield
+    code_tool_retries.cancel()
     warm_up.cancel()
     sweeper.cancel()
     report_sweeper.cancel()
@@ -116,6 +121,7 @@ app.include_router(admin_mcp_oauth.router)  # before admin_capabilities: /oauth/
 app.include_router(admin_capabilities.router)
 app.include_router(admin_code_tools.router)
 app.include_router(admin_models.router)
+app.include_router(admin_agent_models.router)
 app.include_router(admin_prompt_tools.router)
 app.include_router(admin_skills.router)
 app.include_router(me.router)

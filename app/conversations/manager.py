@@ -25,9 +25,10 @@ from conversations import files, requirements, service
 log = logging.getLogger("main")
 
 # The node each agent's graph ends on: restored state is written as if that node had just run
-LAST_NODE = {"documents": "generate", "audio": "generate", "reports": "answer"}
+LAST_NODE = {"documents": "generate", "audio": "generate", "reports": "answer", "assistant": "finish"}
 # Agent values kept besides the messages
-EXTRA_KEYS = {"reports": ("history_data_class",)}
+EXTRA_KEYS = {"reports": ("history_data_class",), "documents": ("history_data_class",),
+              "assistant": ("history_data_class",)}
 MAX_SAVED_MESSAGES = 60
 MAX_HISTORY_SENT = 40
 SWEEP_SECONDS = 60

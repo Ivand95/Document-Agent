@@ -1,4 +1,14 @@
+"""The documents agent: guard → rewrite → retrieve → generate.
+
+Answers from the chunks of the document categories the user may search (RBAC) and the conversation's
+attachments. When the API passes the user's `access` in config["configurable"], the answer is written by the
+user's documents model through the model gateway (providers/agent_models.py: their choice, the admin
+defaults, DOCUMENTS_AGENT_MODEL), checked against the data class of everything it is sent (chunks,
+attachments, the conversation so far). Internal callers (CLI, evals) pass no access and use CHAT_MODEL
+through core.llm as before.
+"""
 import asyncio
+import json
 import logging
 import operator
 import sys
@@ -11,9 +21,11 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph, END
 
-from attachments import context as attachment_context, store as attachment_store
+from attachments import context as attachment_context
 from core import llm, prompt_safety
-from agents.common import rag
+from agents.common import data_classes, rag
+from providers import agent_models
+from providers.gateway import ModelError
 from core.config import (
     CATEGORY_LABELS,
     RETRIEVAL_CANDIDATES,
@@ -74,6 +86,11 @@ ATTACHMENT_ANSWER_SCHEMA = {
 }
 
 FALLBACK_ERROR = "Lo siento, tuve un problema al generar la respuesta. Por favor intenta de nuevo."
+NO_MODEL = ("No tienes un modelo disponible para responder con estos datos. Pide a un administrador que te "
+            "asigne un modelo para el asistente de documentos.")
+PREFERENCE_SKIPPED = ("Se respondió con {model}: el modelo que elegiste ({preferred}) no puede recibir estos "
+                      "datos o ya no está disponible para ti.")
+AGENT_KEY = "documents"
 
 
 # --- Define State ---
@@ -88,6 +105,8 @@ class AgentState(TypedDict):
     context: List[Document]
     answer: dict
     blocked: bool
+    # The most restricted data class the conversation's answers have carried so far (gateway answers only)
+    history_data_class: NotRequired[str]
 
 
 # --- Retrieval ---
@@ -180,11 +199,7 @@ def build_references(docs, used_sources):
 
 def conversation_attachments(config) -> list:
     """The attachments the API passed for this question (ids in config), still in the store, of this user."""
-    conf = (config or {}).get("configurable") or {}
-    ids, user_id = conf.get("attachments") or [], conf.get("user_id")
-    if not ids or not user_id:
-        return []
-    return attachment_store.get_many(user_id, ids)[0]
+    return attachment_context.from_config(config)
 
 
 def attachment_references(shown, used) -> list:
@@ -206,6 +221,10 @@ async def guard_question(state: AgentState):
 
 
 async def rewrite_query(state: AgentState):
+    """A standalone search query from the conversation; only the question itself when the conversation
+    carries data the retrieval services may not receive (data_classes.retrieval_allows)."""
+    if not data_classes.retrieval_allows(state.get("history_data_class") or data_classes.LOWEST):
+        return {"search_query": state["messages"][-1].content}
     return {"search_query": await rag.rewrite_question(state["messages"])}
 
 
@@ -223,11 +242,28 @@ def retrieve_documents(state: AgentState):
     return {"context": docs}
 
 
+def _plain_answer(text: str, **extra) -> dict:
+    answer = {"answer": text, "tags": [], **build_references([], []), **extra}
+    return {"answer": answer, "messages": [rag.answer_message(text)]}
+
+
 async def generate_answer(state: AgentState, config: RunnableConfig = None):
     docs = state.get("context", [])
+    access = ((config or {}).get("configurable") or {}).get("access")
     sources = format_sources(docs) or "<fuentes>\n(No se encontraron fragmentos relevantes.)\n</fuentes>"
     history = rag.to_openai_messages(rag.trim_history(state["messages"]))
     attachments = conversation_attachments(config)
+
+    choice, data_class = None, None
+    if access is not None:
+        data_class = data_classes.higher(state.get("history_data_class"), data_classes.chunks_class(docs),
+                                         data_classes.attachments_class(attachments))
+        try:
+            choice = agent_models.resolve(access, AGENT_KEY, data_class)
+        except agent_models.NoModel as e:
+            log.warning("No documents model for this user: %s", e)
+            return _plain_answer(NO_MODEL)
+
     # The retrieved text (and the attachments) travel as data in their own messages, right before the question
     messages = [{"role": "system", "content": SYSTEM_PROMPT + (ATTACHMENT_RULES if attachments else "")}]
     messages += history[:-1]
@@ -235,25 +271,43 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
     shown = []
     if attachments:
         query = state.get("search_query") or state["messages"][-1].content
-        parts, shown = await asyncio.to_thread(attachment_context.build, attachments, query)
+        images = choice is None or agent_models.supports_vision(choice.model)
+        parts, shown = await asyncio.to_thread(attachment_context.build, attachments, query, images)
         messages.append({"role": "user", "content": parts})
     messages.append(history[-1])
 
     schema = ATTACHMENT_ANSWER_SCHEMA if attachments else ANSWER_SCHEMA
     try:
-        data = await llm.chat_json(messages, "document_answer", schema)
+        if choice is None:
+            data = await llm.chat_json(messages, "document_answer", schema)
+        else:
+            result = await agent_models.chat(access, AGENT_KEY, choice.model, messages, data_class,
+                                             json_schema=schema)
+            data = json.loads(result.content or "{}")
+            if not isinstance(data.get("answer"), str):
+                raise TypeError("no answer")
+    except ModelError as e:
+        log.warning("Documents model call failed: %s", e)
+        text = e.message if e.code in ("budget", "denied", "data_class") else FALLBACK_ERROR
+        return _plain_answer(text, model=choice.model if choice else None)
     except Exception:
         log.exception("Answer generation failed")
-        answer = {"answer": FALLBACK_ERROR, "tags": [], **build_references([], [])}
-        return {"answer": answer, "messages": [rag.answer_message(FALLBACK_ERROR)]}
+        return _plain_answer(FALLBACK_ERROR)
 
+    text = data["answer"]
+    if choice is not None and choice.preferred:
+        text += "\n\n_" + PREFERENCE_SKIPPED.format(model=choice.model, preferred=choice.preferred) + "_"
     answer = {
-        "answer": data["answer"],
-        "tags": data["tags"],
-        **build_references(docs, data["used_sources"]),
+        "answer": text,
+        "tags": data.get("tags") or [],
+        **build_references(docs, data.get("used_sources") or []),
     }
     answer["attachments"] = attachment_references(shown, data.get("used_attachments"))
-    return {"answer": answer, "messages": [rag.answer_message(data["answer"])]}
+    update = {"answer": answer, "messages": [rag.answer_message(text)]}
+    if choice is not None:
+        answer["model"] = choice.model
+        update["history_data_class"] = data_class
+    return update
 
 
 # --- Graph Construction ---

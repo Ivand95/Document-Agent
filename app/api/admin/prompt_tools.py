@@ -9,6 +9,7 @@ Everything needs `admin` on the `prompt_tools` admin area (seeded for the admin 
   `sensitive` needs no super_admin: for a prompt tool it is a limit on its input, not a claim about an
   outside source.
 - The test run calls the model as the admin (they need `use` on it, and it counts against their budget).
+`GET /admin/prompt-tools/models` lists the enabled models for the editor's picker (no pricing or routing).
 Who may *use* a tool is set in the permission matrix (resource_type "capability", id = its key); users
 also need `use` on its model.
 """
@@ -20,6 +21,7 @@ from postgrest.exceptions import APIError
 from api.deps import get_access, require
 from capabilities import prompt_tools, registry
 from models.prompt_tools import PromptToolCreate, PromptToolTest, PromptToolUpdate
+from providers import registry as model_registry
 from rbac import audit
 from rbac.model import Access
 
@@ -52,6 +54,18 @@ def summary(changes: dict) -> dict:
 @router.get("")
 def list_endpoint(_claims: dict = Depends(require_prompt_tools_admin)):
     return {"tools": prompt_tools.list_tools()}
+
+
+@router.get("/models")
+def models_endpoint(_claims: dict = Depends(require_prompt_tools_admin)):
+    """The enabled models of the allowlist, for the editor's model picker (declared before /{capability_id}).
+    Only what the editor needs: no pricing or routing, which stay in /admin/models."""
+    snap = model_registry.snapshot()
+    models = [m for m in snap.models.values() if m.enabled and m.available
+              and (p := snap.providers.get(m.provider)) is not None and p.enabled]
+    return {"models": [{"ref": m.ref, "name": m.name or m.model_id, "provider": m.provider,
+                        "max_data_class": m.max_data_class, "supports_json_schema": m.supports_json_schema}
+                       for m in sorted(models, key=lambda m: m.ref)]}
 
 
 @router.get("/{capability_id}")

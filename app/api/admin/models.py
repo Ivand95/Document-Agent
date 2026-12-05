@@ -23,6 +23,7 @@ from models.llm_models import ModelCreate, ModelUpdate, ProviderKey, ProviderUpd
 from providers import registry, usage
 from rbac import audit
 from rbac.model import Access
+from users import service as users_service
 
 log = logging.getLogger("providers")
 
@@ -123,12 +124,16 @@ def usage_endpoint(
     _claims: dict = Depends(require_models_admin),
 ):
     """Calls, tokens and cost of a month (default: this one), grouped by user_id, model, agent_key,
-    capability_key or provider."""
+    capability_key or provider. Grouped by user_id, each row also has the user's name and email (null when
+    the user no longer exists), so the page needs no access to the users area."""
     when = datetime.strptime(month, "%Y-%m").replace(tzinfo=timezone.utc) if month else datetime.now(timezone.utc)
     try:
         rows = usage.summary(when, group_by)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
+    if group_by == "user_id":
+        known = users_service.names(r["user_id"] for r in rows if r.get("user_id"))
+        rows = [{**r, **known.get(str(r.get("user_id")), {"name": None, "email": None})} for r in rows]
     return {"month": usage.month_start(when).strftime("%Y-%m"), "group_by": group_by, "rows": rows}
 
 
@@ -155,7 +160,7 @@ def create_endpoint(request: ModelCreate, claims: dict = Depends(require_models_
     try:
         model = registry.add_model(provider, request.model_id, request.name, request.price_in, request.price_out,
                                    request.supports_tools, request.supports_json_schema, request.context_length,
-                                   by(claims))
+                                   by(claims), supports_vision=request.supports_vision)
     except APIError as e:
         if getattr(e, "code", None) == "23505":
             raise HTTPException(status_code=409, detail="Ya existe.")
@@ -174,7 +179,8 @@ def update_endpoint(
     if not changes:
         return model
     discovered = model["provider"] != llm.OPENAI
-    if discovered and set(changes) & {"price_in", "price_out", "supports_tools", "supports_json_schema"}:
+    if discovered and set(changes) & {"price_in", "price_out", "supports_tools", "supports_json_schema",
+                                         "supports_vision"}:
         raise HTTPException(status_code=400, detail="Los precios y capacidades de este modelo vienen del proveedor.")
     if changes.get("max_data_class") == "sensitive" and discovered and model["max_data_class"] != "sensitive" \
             and not actor.is_super_admin:

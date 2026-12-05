@@ -14,7 +14,7 @@ import { shortSha } from "../code-tools/codeToolLabels";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDateTime } from "../format";
-import { binarySize, frontmatterExtras } from "./skillLabels";
+import { activateMessage, binarySize, frontmatterExtras, isBuiltin } from "./skillLabels";
 import { useSkill, useSkillVersion } from "./useSkills";
 import "../components/components.css";
 import "../code-tools/code-tools.css";
@@ -246,7 +246,7 @@ const SkillVersionReviewPage = ({ id, versionId }: { id: string; versionId: stri
       <ConfirmDialog
         open={confirm}
         title={`¿Activar v${v.version}?`}
-        message="Su nombre, descripción y clase de datos pasan a ser los del skill. La clase de datos nunca baja."
+        message={activateMessage(skill.data ? isBuiltin(skill.data.skill) : false)}
         confirmLabel="Activar"
         busy={busy}
         onCancel={() => setConfirm(false)}

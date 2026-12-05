@@ -354,6 +354,23 @@ class AdminApiTest(PromptToolCase):
             self.assertEqual(self.client.patch(f"/admin/capabilities/{tool_id}", json=change,
                                                headers=self.admin_headers).status_code, 400)
 
+    def test_models_for_the_editor(self):
+        tool_admin = self.rbac.headers("Marketing", roles=["tool_admin"])  # without the models area
+        self.assertEqual(self.client.get("/admin/models", headers=tool_admin).status_code, 403)
+        r = self.client.get("/admin/prompt-tools/models", headers=tool_admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        models = {m["ref"]: m for m in r.json()["models"]}
+        self.assertEqual(set(models[MODEL]), {"ref", "name", "provider", "max_data_class", "supports_json_schema"})
+        self.assertEqual((models[MODEL]["provider"], models[MODEL]["max_data_class"]), ("openrouter", "internal"))
+        from providers import registry as model_registry
+
+        self.model_row(MODEL.split(":", 1)[1])["enabled"] = False
+        model_registry.invalidate()
+        refs = [m["ref"] for m in self.client.get("/admin/prompt-tools/models", headers=tool_admin).json()["models"]]
+        self.assertNotIn(MODEL, refs)
+        self.assertEqual(self.client.get("/admin/prompt-tools/models",
+                                         headers=self.rbac.headers("Marketing")).status_code, 403)
+
     def test_test_run_needs_the_model_for_the_admin(self):
         tool_id = self.client.post("/admin/prompt-tools", json=self.body, headers=self.admin_headers).json()["id"]
         without_model = self.rbac.headers("Tecnología")

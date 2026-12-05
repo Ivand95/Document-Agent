@@ -42,7 +42,7 @@ APP_TABLES = (
     "capabilities", "capability_operations", "connections",
     "llm_providers", "llm_models", "llm_usage",
     "user_admin_departments", "code_tool_versions", "skill_versions", "conversations",
-    "reports",
+    "reports", "agent_model_defaults", "user_model_preferences",
 )
 
 

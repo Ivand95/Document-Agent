@@ -23,6 +23,7 @@ class ModelCreate(BaseModel):
     price_out: float | None = Field(None, ge=0, le=10_000)
     supports_tools: bool = True
     supports_json_schema: bool = True
+    supports_vision: bool = True
     context_length: int | None = Field(None, ge=1, le=100_000_000)
 
 
@@ -36,3 +37,4 @@ class ModelUpdate(BaseModel):
     price_out: float | None = Field(None, ge=0, le=10_000)
     supports_tools: bool | None = None
     supports_json_schema: bool | None = None
+    supports_vision: bool | None = None

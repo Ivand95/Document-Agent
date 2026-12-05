@@ -25,7 +25,8 @@ log = logging.getLogger("providers")
 CACHE_SECONDS = float(os.getenv("CAPABILITY_CACHE_SECONDS", "30"))
 HTTP_TIMEOUT_SECONDS = 20
 MODEL_FIELDS = (
-    "id,provider_id,model_id,name,enabled,available,supports_tools,supports_json_schema,context_length,"
+    "id,provider_id,model_id,name,enabled,available,supports_tools,supports_json_schema,supports_vision,"
+    "context_length,"
     "max_data_class,routing,price_in,price_out,discovered_at,created_at,created_by,updated_at,updated_by"
 )
 # Default for a new model: OpenAI already reads the core agents' sensitive data; OpenRouter is capped
@@ -61,6 +62,7 @@ class Model:
     available: bool = True
     supports_tools: bool = False
     supports_json_schema: bool = False
+    supports_vision: bool = False  # reads images (chat attachments)
     context_length: int | None = None
     max_data_class: str = "internal"
     routing: dict = field(default_factory=dict)
@@ -113,6 +115,7 @@ def load_snapshot() -> Snapshot:
             id=r["id"], provider=provider, model_id=r["model_id"], name=r.get("name") or "",
             enabled=bool(r.get("enabled")), available=bool(r.get("available", True)),
             supports_tools=bool(r.get("supports_tools")), supports_json_schema=bool(r.get("supports_json_schema")),
+            supports_vision=bool(r.get("supports_vision")),
             context_length=r.get("context_length"), max_data_class=r.get("max_data_class") or "internal",
             routing=r.get("routing") or {}, price_in=_number(r.get("price_in")), price_out=_number(r.get("price_out")),
         )
@@ -327,12 +330,12 @@ def get_model(model_id) -> dict | None:
 
 
 def add_model(provider: dict, model_id: str, name: str, price_in, price_out, supports_tools: bool,
-              supports_json_schema: bool, context_length, by: str) -> dict:
+              supports_json_schema: bool, context_length, by: str, supports_vision: bool = False) -> dict:
     """By hand (OpenAI, whose list has no prices or capabilities). Added disabled."""
     row = _db().table("llm_models").insert({
         "provider_id": provider["id"], "model_id": model_id, "name": name or model_id, "enabled": False,
         "supports_tools": supports_tools, "supports_json_schema": supports_json_schema,
-        "context_length": context_length, "price_in": price_in, "price_out": price_out,
+        "supports_vision": supports_vision, "context_length": context_length, "price_in": price_in, "price_out": price_out,
         "max_data_class": DEFAULT_MAX_DATA_CLASS[provider["key"]], "routing": {}, "created_by": by,
     }).execute().data[0]
     invalidate()
@@ -341,7 +344,7 @@ def add_model(provider: dict, model_id: str, name: str, price_in, price_out, sup
 
 def update_model(model: dict, changes: dict, by: str) -> dict | None:
     allowed = {"enabled", "max_data_class", "routing", "price_in", "price_out", "supports_tools",
-               "supports_json_schema", "name"}
+               "supports_json_schema", "supports_vision", "name"}
     unknown = set(changes) - allowed
     if unknown:
         raise ValueError(f"No se puede cambiar: {', '.join(sorted(unknown))}")
@@ -384,7 +387,8 @@ def _per_million(value) -> float | None:
 def parse_model(entry: dict) -> dict | None:
     """The columns discovery owns, or None for models that don't produce text."""
     model_id = entry.get("id")
-    outputs = (entry.get("architecture") or {}).get("output_modalities") or ["text"]
+    architecture = entry.get("architecture") or {}
+    outputs = architecture.get("output_modalities") or ["text"]
     if not model_id or not isinstance(model_id, str) or len(model_id) > 150 or "text" not in outputs:
         return None
     params = set(entry.get("supported_parameters") or [])
@@ -395,6 +399,7 @@ def parse_model(entry: dict) -> dict | None:
         "name": str(entry.get("name") or model_id)[:200],
         "supports_tools": "tools" in params,
         "supports_json_schema": "structured_outputs" in params,
+        "supports_vision": "image" in (architecture.get("input_modalities") or []),
         "context_length": context if isinstance(context, int) else None,
         "price_in": _per_million(pricing.get("prompt")),
         "price_out": _per_million(pricing.get("completion")),

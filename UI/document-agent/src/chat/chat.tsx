@@ -51,6 +51,8 @@ import { useChatSocket } from "./useChatSocket";
 import { useConversations } from "./useConversations";
 import { useFilesPanel } from "./useFilesPanel";
 import { blockFileDrops, useFileDrop } from "./useFileDrop";
+import { skillPrompt } from "./skillPrompt";
+import { useMySkills } from "./useMySkills";
 import { useReports } from "./useReports";
 import { WelcomeScreen } from "./WelcomeScreen";
 import "./style.css";
@@ -143,6 +145,9 @@ export const Chat = (props: {
   const attachments = useAttachments(token, target.seq, canAttach);
   // Reports agent: the user's saved reports (the files panel)
   const reports = useReports(token, target.agent === "reports");
+  const mySkills = useMySkills(token, target.agent === "reports");
+  // Bumped after a skill fills the text box: the composer takes the focus
+  const [focusSignal, setFocusSignal] = useState<number | undefined>(undefined);
 
   // An admin may revoke the agent in use: fall back to the documents agent (adjusted during render)
   if (!agents.some((a) => a.id === target.agent)) {
@@ -555,6 +560,7 @@ export const Chat = (props: {
             agentId={target.agent}
             onSelectAgent={selectAgent}
             uploading={attachments.uploading}
+            focusSignal={focusSignal}
             attach={attach}
             note={
               canAttach ? (
@@ -578,6 +584,21 @@ export const Chat = (props: {
                         onToggle: (key, enabled) =>
                           void socket.toggleMcp(key, enabled),
                         onRetry: () => void socket.reloadMcps(),
+                      }
+                    : undefined
+                }
+                skills={
+                  target.agent === "reports"
+                    ? {
+                        list: mySkills.skills,
+                        loading: mySkills.loading,
+                        error: mySkills.error,
+                        onOpen: mySkills.load,
+                        onRetry: mySkills.load,
+                        onPick: (skill) => {
+                          setInput((current) => skillPrompt(skill, current));
+                          setFocusSignal((n) => (n ?? 0) + 1);
+                        },
                       }
                     : undefined
                 }

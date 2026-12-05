@@ -245,6 +245,71 @@ class LifecycleTest(CodeToolCase):
         r = self.client.post(f"/admin/code-tools/versions/{version['id']}/test", headers=self.uploader)
         self.assertEqual(r.json()["status"], "validated")
 
+    def test_risky_code_needs_a_super_admin(self):
+        version = self.upload(make_zip(files={"handler.py": "import os\n" + HANDLER})).json()
+        self.assertEqual((version["status"], version["report"]["super_admin_required"]), ("validated", True))
+        path = f"/admin/code-tools/versions/{version['id']}"
+        r = self.client.post(f"{path}/approve", json={}, headers=self.reviewer)  # another tool admin
+        self.assertEqual(r.status_code, 403)
+        self.assertIn("super administrador", r.json()["detail"])
+        self.assertEqual(service.get_version(version["id"])["status"], "validated")
+        super_admin = self.rbac.headers("Comercial", roles=["super_admin"])
+        r = self.client.post(f"{path}/approve", json={}, headers=super_admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(self.upload().json()["report"]["super_admin_required"])
+        self.assertEqual(self.client.post(f"{path}/reject", json={}, headers=self.reviewer).status_code, 409)
+
+    def test_risk_is_read_from_the_stored_files(self):
+        version = self.upload(make_zip(files={"handler.py": "x = eval('1')\n" + HANDLER})).json()
+        report = service.get_version(version["id"])["report"]
+        service._update_version(version["id"], {"report": {**report, "super_admin_required": False}})
+        r = self.client.post(f"/admin/code-tools/versions/{version['id']}/approve", json={}, headers=self.reviewer)
+        self.assertEqual(r.status_code, 403)
+
+    def test_pending_versions_are_retested_automatically(self):
+        from datetime import datetime, timedelta
+
+        with mock.patch.object(runner_client, "post", side_effect=OSError("down")):
+            version = self.upload().json()
+        now = datetime.now().astimezone()
+        with mock.patch.dict(os.environ, {"CODE_TOOLS_RETRY_AFTER_SECONDS": "300", "CODE_TOOLS_MAX_RETRIES": "2"}):
+            self.assertEqual(asyncio.run(service.retry_pending(now)), [])  # not yet
+            later = now + timedelta(seconds=301)
+            with mock.patch.object(runner_client, "post", side_effect=OSError("down")):
+                self.assertEqual([v["status"] for v in asyncio.run(service.retry_pending(later))], ["pending"])
+            self.assertEqual(service.get_version(version["id"])["report"]["retry"]["attempts"], 1)
+            self.assertEqual(asyncio.run(service.retry_pending(later + timedelta(seconds=60))), [])  # waits again
+            again = later + timedelta(seconds=301)
+            self.assertEqual([v["status"] for v in asyncio.run(service.retry_pending(again))], ["validated"])
+            entry = self.rbac.audit[-1]
+            self.assertEqual((entry[0], entry[2], entry[4]["automatic"], entry[4]["attempt"]),
+                             ("code_tool.test", "count_words", True, 2))
+
+    def test_automatic_retests_stop_after_the_limit(self):
+        from datetime import datetime, timedelta
+
+        with mock.patch.object(runner_client, "post", side_effect=OSError("down")):
+            version = self.upload().json()
+            when = datetime.now().astimezone()
+            with mock.patch.dict(os.environ, {"CODE_TOOLS_RETRY_AFTER_SECONDS": "0", "CODE_TOOLS_MAX_RETRIES": "1"}):
+                self.assertEqual(len(asyncio.run(service.retry_pending(when))), 1)
+                self.assertEqual(asyncio.run(service.retry_pending(when + timedelta(hours=1))), [])
+        r = self.client.post(f"/admin/code-tools/versions/{version['id']}/test", headers=self.uploader)  # by hand
+        self.assertEqual(r.json()["status"], "validated")
+
+    def test_every_audit_entry_names_the_tool_by_key(self):
+        with mock.patch.object(runner_client, "post", side_effect=OSError("down")):
+            version = self.upload().json()
+        self.client.post(f"/admin/code-tools/versions/{version['id']}/test", headers=self.uploader)
+        self.client.post(f"/admin/code-tools/versions/{version['id']}/reject", json={}, headers=self.reviewer)
+        v2 = self.upload().json()
+        self.client.post(f"/admin/code-tools/versions/{v2['id']}/approve", json={}, headers=self.reviewer)
+        self.client.post(f"/admin/code-tools/{v2['capability_id']}/rollback", json={"version": 2}, headers=self.uploader)
+        entries = [(a[0], a[2]) for a in self.rbac.audit if a[0].startswith("code_tool.")]
+        self.assertEqual({a for a, _ in entries}, {"code_tool.upload", "code_tool.test", "code_tool.reject",
+                                                   "code_tool.approve", "code_tool.rollback"})
+        self.assertEqual({key for _, key in entries}, {"count_words"})
+
 
 class CallTest(CodeToolCase):
     def call(self, access, claims, args, **kwargs):

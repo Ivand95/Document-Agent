@@ -73,3 +73,15 @@ export const uploadSkill = (token: string, file: Blob) =>
 /** Makes the version the active one (also how an earlier version is restored) */
 export const activateSkillVersion = (token: string, versionId: string) =>
   http.post<Capability>(`${BASE}/versions/${versionId}/activate`, null, bearer(token));
+
+/** A skill this user can use now (GET /me/skills) */
+export interface MySkill {
+  key: string;
+  name: string;
+  description: string;
+  version: number;
+  output_formats: string[];
+}
+
+export const listMySkills = (token: string, signal?: AbortSignal) =>
+  http.get<{ skills: MySkill[] }>("/me/skills", { ...bearer(token), signal });

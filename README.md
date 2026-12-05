@@ -138,14 +138,34 @@ $ PYTHONPATH=app uv run python -m capabilities.cli rotate-secrets # after puttin
 
 ## LLM models and OpenRouter
 
-The documents and calls agents always use OpenAI (`CHAT_MODEL`, `LIGHT_MODEL`). Admin-built tools call
-models from an allowlist managed at `/admin/models` (migration 0007), through `providers/gateway.py`,
+The calls agent and the retrieval helpers (query rewrite, rerank) use OpenAI (`CHAT_MODEL`,
+`LIGHT_MODEL`). The documents and report agents and admin-built tools call models from an allowlist
+managed at `/admin/models` (migration 0007), through `providers/gateway.py`,
 which checks: the model is enabled, the user has `use` on it (resource type `model`, id
 `openrouter:<vendor>/<model>`), the data it would read is at or below its `max_data_class`, and the
 user's monthly budget (`llm_budget_usd_month` in the permission's constraints). OpenRouter needs
 `OPENROUTER_ENABLED=true`, the provider enabled and its key set from the panel. Discovered models start
 disabled, capped at `internal` data, with `data_collection: "deny"`; raising either is super_admin-only.
 Every LLM call, including the core agents', is recorded in `llm_usage` (tokens and cost, never content).
+`GET /admin/models/usage?group_by=user_id` adds each user's `name` and `email` (null for a deleted user).
+
+### Models per agent
+
+The documents and report agents (and the assistant, which uses both) answer with the first of these the
+user may use for the conversation's data (`providers/agent_models.py`, migration 0019):
+
+1. the user's own choice: `GET /me/models` lists the models they may pick per agent, `PUT /me/models/{agent}`
+   `{"model": "provider:model_id"}` sets it, `DELETE` clears it;
+2. the default an admin set for the user's department, then for one of their roles (by role key):
+   `GET/PUT /admin/agent-models`, `DELETE /admin/agent-models/{id}` (`admin` on the `models` area);
+3. the agent's model in the environment (`DOCUMENTS_AGENT_MODEL`, `REPORTS_AGENT_MODEL`).
+
+A default or a choice never grants a model: the user needs `use` on it. The documents agent's environment
+default is the exception: it stays open to everyone with the documents agent, as before (an explicit deny
+still refuses it). A model that can't read the conversation's data class is skipped for that answer and the
+answer says so. Data classes of what the chat sends: document chunks `DOC_DATA_CLASS` (default `internal`,
+per category `DOC_CATEGORY_DATA_CLASSES`), attachments `ATTACHMENT_DATA_CLASS` (default `sensitive`), tool
+outputs their capability's. Images in attachments only go to models marked `supports_vision`.
 
 ### MCP servers
 
@@ -179,6 +199,10 @@ Meta's hosted Ads MCP (`https://mcp.facebook.com/ads`) can be added too, as an M
 `{"url": "https://mcp.facebook.com/ads", "guard": "meta_ads"}` and a token connection (the same kind of
 token, plus the `ads_mcp_management` permission). Discovery then marks Meta's read tools read-only, and the
 guard refuses every other tool, even one enabled by mistake (`integrations/meta/mcp_guard.py`).
+`GET /admin/capabilities/guards` lists the guards a capability may name in `config.guard`. A guard checks
+the arguments of every call as soon as it is set; the read-only marking it gives discovery only applies to
+tools discovered afterwards. Saving an unknown guard name is refused (422). Any capabilities admin may add
+a guard where there was none; changing or removing one is `super_admin`-only.
 
 ### GoHighLevel (read-only)
 
@@ -226,7 +250,12 @@ Tool admins (role `tool_admin`) upload a zip at `POST /admin/code-tools/upload` 
 (key, name, description, data_class, input/output schema, timeout, memory, optional `llm` model, tests)
 and `handler.py` with `def run(args, ctx)`. The package is validated and its tests run in the separate
 `tool_runner/` service (no app secrets, no internet, no database routes; `ctx.llm` is answered from each
-test's `llm_responses`). A version becomes active only when another tool admin approves it; every upload
+test's `llm_responses`). A version becomes active only when another tool admin approves it, and a version
+whose code has risky imports or calls (`os`, `subprocess`, `eval`, dunder attributes...: the review
+warnings) only when a `super_admin` approves it (`report.super_admin_required`). A version left pending
+because the runner was down is tested again automatically `CODE_TOOLS_RETRY_AFTER_SECONDS` (300) after
+its upload or last attempt, up to `CODE_TOOLS_MAX_RETRIES` (3) times (audited as `code_tool.test` by
+`system`); after that, by hand with `POST /admin/code-tools/versions/{id}/test`. Every upload
 is a new version, and `POST /admin/code-tools/{id}/rollback` returns to an earlier approved one. At run time
 `ctx.llm` goes back through the app's model gateway with a short-lived per-run token. The runner's
 libraries are `tool_runner/requirements.txt` (empty: standard library only, until the list is agreed).
@@ -242,7 +271,9 @@ as `<dato>…</dato>` untrusted data), an input schema, an optional output schem
 a data class (what the tool may receive and returns, at most its model's `max_data_class`). A tool starts
 disabled and can be enabled only after a successful test run (`POST /admin/prompt-tools/{id}/test`) of
 its current version; changing its content needs it disabled and makes a new version. Users need `use`
-on the tool (resource type `capability`) and on its model.
+on the tool (resource type `capability`) and on its model. The editor's model picker reads
+`GET /admin/prompt-tools/models` (the enabled allowlist models: ref, name, provider, max_data_class,
+supports_json_schema).
 
 ### Skills
 
@@ -280,7 +311,10 @@ asked for; one correction round, then anything unverified is flagged in the answ
 sources (tool, operation and period of each output). Tool outputs stay in the API's memory for an hour
 under a `result_id`; the model sees a preview. While it works the socket sends
 `{"type": "progress", "stage", "content"}` frames; the answer adds `sources`, `unverified`, `file`,
-`format` and `skill`. No attachments in this chat.
+`format` and `skill`. Attachments are data too: each document attachment is kept like a tool output, so its
+figures are verified and it is listed as a source.
+
+The model is the user's reports model (see "Models per agent"); `REPORTS_AGENT_MODEL` is the default.
 
 Limits per role, in the constraints of the `use` permission on the agent: `reports_per_hour` (default 30,
 counted per API process) and `max_tool_calls` (default 12, at most 40). Rows are limited per tool
@@ -327,6 +361,17 @@ presentación"...). The plan picks the format; the answer then carries
   - Admins of the new `reports` admin area (role `admin`) can list a user's reports with
     `GET /admin/reports?user_id=` and download any of them. Each such download is audited
     (`report.download`).
+
+## Assistant (documents and reports in one chat)
+
+`/ws/chat/assistant` (same protocol) is one conversation with both agents, for users with `use` on either.
+Each message: guard → route (one model call picks documents, report, a clarifying question or a short
+reply, and writes the search query or the report plan; only the paths the user has are offered) → the
+documents agent's retrieve and answer, or the report agent's steps → answer. The answer adds `mode`
+(`documents`: `content` is the documents answer object with its references; `reports`: Markdown plus the
+report fields; `chat`) and `models`. Attachments work on both paths; the reports-per-hour limit counts
+report turns only. Saved conversations use the agent key `assistant`; documents and reports conversations
+saved earlier stay on `/ws/chat` and `/ws/chat/reports`.
 
 ## Running Agent in the console:
 

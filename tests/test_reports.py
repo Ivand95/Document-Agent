@@ -332,7 +332,8 @@ class ReportSocketTest(ReportCase):
         self.assertEqual(frames[-1]["type"], "error")
         self.assertIn("1 informes por hora", frames[-1]["content"])
 
-    def test_no_attachments(self):
+    def test_unknown_attachment_is_refused(self):
+        """Reports take attachments (see test_assistant.ReportAttachmentsTest); an id that isn't the user's is refused."""
         with self.client.websocket_connect("/ws/chat/reports") as ws:
             ws.send_text(json.dumps({"type": "auth", "token": self.token(extra=[rule("agent", "reports")])}))
             ws.receive_text()

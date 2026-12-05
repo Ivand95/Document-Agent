@@ -10,8 +10,13 @@ A call runs only if:
   6. for OpenRouter, the user's spend this month is under the budget their permission sets
      (constraints.llm_budget_usd_month; no budget set = no cap yet).
 The OpenRouter routing preferences of the model are sent with every request. A failed call is retried
-once. Usage is recorded for every attempt. The core agents don't come through here: they call core.llm,
-which only accepts OpenAI models.
+once. Usage is recorded for every attempt. The audio agent and the retrieval helpers (query rewrite,
+rerank) don't come through here: they call core.llm, which only accepts OpenAI models.
+
+`ungated` (providers/agent_models.py) is for an agent's environment default that has always been open to
+everyone who may use the agent (the documents agent's OpenAI model): an OpenAI model then needs no `use`
+permission (an explicit deny still refuses it) and, if it isn't in the allowlist, is taken as the core
+model it always was (every capability, reads sensitive data). Checks 1, 2 and 4 still apply to a listed model.
 """
 import asyncio
 import logging
@@ -65,15 +70,31 @@ class Authorized:
     budget: float | None
 
 
+def core_model(model_id: str) -> Model:
+    """An OpenAI model used as a core agent model without being in the allowlist."""
+    return Model(id="", provider=llm.OPENAI, model_id=model_id, name=model_id, enabled=True, available=True,
+                 supports_tools=True, supports_json_schema=True, supports_vision=True, max_data_class="sensitive")
+
+
 def authorize(access: Access, model_ref: str, data_class: str, needs_tools: bool = False,
-              needs_json_schema: bool = False, snap=None) -> Authorized:
+              needs_json_schema: bool = False, snap=None, ungated: bool = False) -> Authorized:
     """Checks 1–5 (and finds the budget for 6). Raises ModelError."""
     snap = snap or registry.snapshot()
     try:
-        ref = str(llm.parse_model(model_ref))
+        parsed = llm.parse_model(model_ref)
     except ValueError as e:
         raise ModelError("not_found", str(e)) from None
+    ref = str(parsed)
+    ungated = ungated and parsed.provider == llm.OPENAI
     model = snap.models.get(ref)
+    if model is None and ungated:
+        model = core_model(parsed.model)
+        decision = access.check("use", "model", ref)
+        if not decision.allowed and decision.reason != "no_rule":
+            raise ModelError("denied", decision.reason)
+        if data_class_rank(data_class) > data_class_rank(model.max_data_class):
+            raise ModelError("data_class", f"{data_class} > {model.max_data_class}")
+        return Authorized(model, None)
     if model is None:
         raise ModelError("not_found", ref)
     if not model.enabled:
@@ -83,7 +104,7 @@ def authorize(access: Access, model_ref: str, data_class: str, needs_tools: bool
             model.provider == llm.OPENROUTER and not llm.openrouter_enabled()):
         raise ModelError("unavailable", ref)
     decision = access.check("use", "model", ref)
-    if not decision.allowed:
+    if not decision.allowed and not (ungated and decision.reason == "no_rule"):
         raise ModelError("denied", decision.reason)
     if data_class_rank(data_class) > data_class_rank(model.max_data_class):
         raise ModelError("data_class", f"{data_class} > {model.max_data_class}")
@@ -120,11 +141,11 @@ def models_for(access: Access, data_class: str, needs_tools: bool = False, needs
 async def chat(access: Access, model_ref: str, messages: list, data_class: str, *, tools: list | None = None,
                json_schema: dict | None = None, strict: bool = True, max_tokens: int | None = None,
                agent_key: str | None = None, capability_key: str | None = None,
-               timeout: float = DEFAULT_TIMEOUT_SECONDS) -> ChatResult:
+               timeout: float = DEFAULT_TIMEOUT_SECONDS, ungated: bool = False) -> ChatResult:
     """One chat completion on an allowlisted model. `data_class` is the most restricted class of anything
     in `messages` (the caller knows where the content came from). `strict` asks the provider to enforce
     `json_schema` exactly (it must then close every object). Raises ModelError."""
-    authorized = authorize(access, model_ref, data_class, bool(tools), json_schema is not None)
+    authorized = authorize(access, model_ref, data_class, bool(tools), json_schema is not None, ungated=ungated)
     check_budget(access, authorized)
     model = authorized.model
     kwargs: dict = {"messages": messages}
