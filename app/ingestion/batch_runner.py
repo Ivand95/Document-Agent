@@ -65,6 +65,7 @@ def _worker(send, kind: str, files: list[dict], force: bool) -> None:
 
     try:
         syncer, index = _build(kind)
+        connection = syncer._connect()  # auth/site errors are setup problems, never a file's fault
     except Exception as e:
         send("setup_failed", sanitize_error(f"{type(e).__name__}: {e}"))
         return
@@ -73,7 +74,7 @@ def _worker(send, kind: str, files: list[dict], force: bool) -> None:
         local = data_dir() / path
         send("start", path)  # before the download: a slow download is charged to this file and resets the idle timer
         try:
-            downloaded = {str(p) for p in syncer.sync_selected([row], force)}
+            downloaded = {str(p) for p in syncer.sync_selected([row], force, connection)}
         except Exception as e:
             send("fail", path, sanitize_error(f"{type(e).__name__}: {e}"))
             return

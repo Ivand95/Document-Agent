@@ -288,7 +288,10 @@ def test_worker_announces_each_file_before_its_download(monkeypatch, tmp_path):
     events = []
 
     class Syncer:
-        def sync_selected(self, rows, force=False):
+        def _connect(self):
+            return ("s", "d")
+
+        def sync_selected(self, rows, force=False, connection=None):
             events.append(("download", rows[0]["path"]))
             return [tmp_path / rows[0]["path"]]
 
@@ -300,3 +303,17 @@ def test_worker_announces_each_file_before_its_download(monkeypatch, tmp_path):
     batch_runner._worker(lambda *m: events.append(m), "docs", files("a", "b"), False)
     assert events == [("start", "a"), ("download", "a"), ("ok", "a"),
                       ("start", "b"), ("download", "b"), ("ok", "b")]
+
+
+def test_connect_failure_is_a_setup_error_not_charged_to_a_file(monkeypatch, tmp_path):
+    from ingestion import sharepoint_sync
+
+    class Syncer:
+        def _connect(self):
+            raise RuntimeError("auth down")
+
+    monkeypatch.setattr(sharepoint_sync, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(batch_runner, "_build", lambda kind: (Syncer(), lambda local: True))
+    events = []
+    batch_runner._worker(lambda *m: events.append(m), "docs", files("a"), False)
+    assert events == [("setup_failed", "RuntimeError: auth down")]

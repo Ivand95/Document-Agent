@@ -25,7 +25,10 @@ def kinds_for(target):
 
 def run_once(target="both", force=False):
     """One batch per kind, regardless of the window."""
-    compute_report()  # fresh queue first: the batches are taken from it
+    try:
+        compute_report()  # fresh queue first: the batches are taken from it
+    except Exception as e:
+        logging.warning("Queue refresh failed (%s); using the stored queue", type(e).__name__)
     results = {}
     for kind in kinds_for(target):
         results[kind] = batch_runner.run_manual(kind, None, force=force)

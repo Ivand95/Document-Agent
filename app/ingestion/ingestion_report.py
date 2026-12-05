@@ -134,7 +134,7 @@ def _pending_rows(syncer, items: list, stored: dict) -> list:
          "name": i["name"], "remote_modified": i["modified"]}
         for i in items
         # A committed file with no chunks (silent audio, empty doc) is not in `stored` but is not pending either
-        if (i["path"] not in stored and not syncer.has_current_entry(i["item_id"], i["modified"]))
+        if (i["path"] not in stored and not syncer.has_current_entry(i["item_id"], i["modified"], i["path"]))
         or syncer.is_stale(i["item_id"], i["modified"])
     ]
 

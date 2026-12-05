@@ -218,7 +218,7 @@ class ScanTest(unittest.TestCase):
         self.docs_items, self.audio_items = [], []
         self.docs_stored, self.audio_stored = {}, {}
         self.stale = set()
-        self.current = set()
+        self.current = {}
         self.folders = {}
         self.error = None
         self.rpc = mock.MagicMock()
@@ -241,8 +241,8 @@ class ScanTest(unittest.TestCase):
             def is_stale(self, item_id, modified):
                 return item_id in test.stale
 
-            def has_current_entry(self, item_id, modified):
-                return item_id in test.current and item_id not in test.stale
+            def has_current_entry(self, item_id, modified, path):
+                return test.current.get(item_id) == path and item_id not in test.stale
 
             def list_subfolders(self):
                 return []
@@ -328,10 +328,18 @@ class ScanTest(unittest.TestCase):
         # chunkless files (silent audio, empty doc) are committed in sync_state yet absent from the DB
         self.docs_items = [self.item("downloads/empty.pdf", "ie"), self.item("downloads/edited.pdf", "ix"),
                            self.item("downloads/new.pdf", "in")]
-        self.current, self.stale = {"ie", "ix"}, {"ix"}
+        self.current = {"ie": "downloads/empty.pdf", "ix": "downloads/edited.pdf"}
+        self.stale = {"ix"}
         ingestion_report.compute_report()
         _, rows = self.pending.replace_pending.call_args_list[0].args
         self.assertEqual([r["path"] for r in rows], ["downloads/edited.pdf", "downloads/new.pdf"])
+
+    def test_moved_file_with_same_id_and_modified_is_pending(self):
+        self.docs_items = [self.item("downloads/new_folder/m.pdf", "im")]
+        self.current = {"im": "downloads/old_folder/m.pdf"}  # committed at its old path
+        ingestion_report.compute_report()
+        _, rows = self.pending.replace_pending.call_args_list[0].args
+        self.assertEqual([r["path"] for r in rows], ["downloads/new_folder/m.pdf"])
 
     def test_guard_skip_reason_is_reported_and_nothing_marked(self):
         self.docs_stored = {f"downloads/p{i}.pdf": "active" for i in range(10)}
@@ -582,3 +590,17 @@ class RunOnceTest(unittest.TestCase):
                                   lambda kind, paths, force=False: calls.append(kind) or {}):
             indexing.run_once("docs")
         self.assertEqual(calls, ["report", "docs"])
+
+    def test_once_survives_a_failed_refresh(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+        import jobs.indexing as indexing
+
+        def boom(*a, **k):
+            raise RuntimeError("graph down")
+
+        calls = []
+        with mock.patch.object(indexing, "compute_report", boom), \
+                mock.patch.object(indexing.batch_runner, "run_manual",
+                                  lambda kind, paths, force=False: calls.append(kind) or {}):
+            indexing.run_once("docs")
+        self.assertEqual(calls, ["docs"])

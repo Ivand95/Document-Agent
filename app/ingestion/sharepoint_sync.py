@@ -301,17 +301,22 @@ class SharePointSyncBase:
             return True
         return dateutil.parser.isoparse(remote_modified) > dateutil.parser.isoparse(entry["modified"])
 
-    def has_current_entry(self, item_id, remote_modified):
-        """True when sync_state holds an up-to-date entry (committed, same version, not modified since)."""
-        return item_id in self.sync_state and not self.is_stale(item_id, remote_modified)
+    def has_current_entry(self, item_id, remote_modified, path):
+        """True when sync_state holds an up-to-date entry for this item at this same path.
 
-    def sync_selected(self, rows, force=False):
+        A moved/renamed file keeps its item_id but not its path: it must be re-indexed under the new one."""
+        entry = self.sync_state.get(item_id)
+        if entry is None or not entry.get("path") or db_key(entry["path"]) != path:
+            return False
+        return not self.is_stale(item_id, remote_modified)
+
+    def sync_selected(self, rows, force=False, connection=None):
         """Makes the given files ([{"item_id", "path"}]) available locally; returns their paths.
 
         Fetches each item by id (never walks the library) and downloads only when the file is
         missing, forced or stale. Deletion detection is not involved.
         """
-        site_id, drive_id = self._connect()
+        site_id, drive_id = connection or self._connect()  # pass `connection` to connect once per batch
         available = []
         for row in rows:
             local_path = data_dir() / row["path"]
