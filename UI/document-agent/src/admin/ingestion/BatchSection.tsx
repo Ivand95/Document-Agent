@@ -201,14 +201,14 @@ export const BatchSection = ({ token }: { token: string }) => {
   };
 
   return (
-    <section className="admin-card">
+    <section className="admin-card admin-batch">
       <h2>Cargar pendientes</h2>
       <Tabs value={kind} onChange={(_, v: IngestionKind) => changeKind(v)}>
         <Tab value="audio" label="Audios" />
         <Tab value="docs" label="Documentos" />
       </Tabs>
 
-      {progress && progress.remote > 0 && (
+      {runActive && progress && progress.remote > 0 && (
         <div>
           <LinearProgress
             variant="determinate"

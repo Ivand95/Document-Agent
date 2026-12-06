@@ -1,5 +1,6 @@
 import { Button, CircularProgress, MenuItem, Select } from "@mui/material";
 import { Fragment, type ReactNode } from "react";
+import { adminContainer } from "./adminContainer";
 import "./components.css";
 
 export interface Column<T> {
@@ -59,6 +60,12 @@ const PaginationBar = ({ offset, limit, total, hasMore, disabled = false, onChan
             disabled={disabled}
             onChange={(e) => onLimitChange(Number(e.target.value))}
             inputProps={{ "aria-label": "Filas por página" }}
+            MenuProps={{
+              container: adminContainer,
+              anchorOrigin: { vertical: "bottom", horizontal: "left" },
+              transformOrigin: { vertical: "top", horizontal: "left" },
+              slotProps: { paper: { className: "admin-menu" } },
+            }}
           >
             {pageSizes.map((n) => (
               <MenuItem key={n} value={n}>

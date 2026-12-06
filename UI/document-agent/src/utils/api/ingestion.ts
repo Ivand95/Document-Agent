@@ -95,8 +95,8 @@ export const getIngestionReport = (token: string) =>
 export const refreshIngestionReport = (token: string) =>
   http.post("/admin/ingestion/report/refresh", null, bearer(token));
 
-export const PENDING_PAGE_SIZES = [10, 25, 50, 100];
-export const PENDING_PAGE_SIZE = 50;
+export const PENDING_PAGE_SIZES = [5, 10, 25, 50, 100];
+export const PENDING_PAGE_SIZE = 5;
 
 export const getPendingFolders = (token: string, kind: IngestionKind) =>
   http.get<{ folders: PendingFolder[] }>("/admin/ingestion/pending/folders", {

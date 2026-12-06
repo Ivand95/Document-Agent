@@ -123,6 +123,7 @@
 .admin-menu {
   color: var(--chat-text) !important;
   background: var(--chat-surface-elevated) !important;
+  background-image: none !important;
   border: 1px solid var(--chat-border);
 }
 
