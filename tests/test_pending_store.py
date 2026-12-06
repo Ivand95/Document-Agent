@@ -134,3 +134,11 @@ def test_in_filters_stay_small_enough_for_the_url(db, monkeypatch):
     store.clear("docs", paths)
     assert db.tables["ingestion_pending"] == []
     assert sizes and max(sizes) <= store.IN_FILTER_CHUNK
+
+
+def test_list_files_without_folder_spans_all_folders_ordered_by_folder(db):
+    store.replace_pending("docs", [row("1", folder="B", name="a.pdf"), row("2", folder="A", name="z.pdf"),
+                                   row("3", folder="A", name="b.pdf")])
+    page = store.list_files("docs")
+    assert page["total"] == 3
+    assert [(i["folder"], i["name"]) for i in page["items"]] == [("A", "b.pdf"), ("A", "z.pdf"), ("B", "a.pdf")]

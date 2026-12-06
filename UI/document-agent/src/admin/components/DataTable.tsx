@@ -1,4 +1,4 @@
-import { Button, CircularProgress } from "@mui/material";
+import { Button, CircularProgress, MenuItem, Select } from "@mui/material";
 import { Fragment, type ReactNode } from "react";
 import "./components.css";
 
@@ -19,6 +19,9 @@ export interface Pagination {
   /** Both buttons off (DataTable sets it while a page loads) */
   disabled?: boolean;
   onChange: (offset: number) => void;
+  /** With `onLimitChange`: shows a "Filas por página" selector with these options */
+  pageSizes?: number[];
+  onLimitChange?: (limit: number) => void;
 }
 
 interface DataTableProps<T> {
@@ -41,12 +44,30 @@ interface DataTableProps<T> {
   caption?: string;
 }
 
-const PaginationBar = ({ offset, limit, total, hasMore, disabled = false, onChange, shown }: Pagination & { shown: number }) => {
+const PaginationBar = ({ offset, limit, total, hasMore, disabled = false, onChange, pageSizes, onLimitChange, shown }: Pagination & { shown: number }) => {
   const from = shown ? offset + 1 : 0;
   const to = offset + shown;
   const hasNext = total !== undefined ? to < total : !!hasMore;
   return (
     <div className="admin-pagination">
+      {pageSizes && onLimitChange && (
+        <label className="admin-page-size">
+          <span className="admin-muted">Filas por página</span>
+          <Select
+            size="small"
+            value={limit}
+            disabled={disabled}
+            onChange={(e) => onLimitChange(Number(e.target.value))}
+            inputProps={{ "aria-label": "Filas por página" }}
+          >
+            {pageSizes.map((n) => (
+              <MenuItem key={n} value={n}>
+                {n}
+              </MenuItem>
+            ))}
+          </Select>
+        </label>
+      )}
       <span className="admin-muted">
         {shown === 0
           ? total !== undefined

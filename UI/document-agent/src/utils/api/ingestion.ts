@@ -95,6 +95,7 @@ export const getIngestionReport = (token: string) =>
 export const refreshIngestionReport = (token: string) =>
   http.post("/admin/ingestion/report/refresh", null, bearer(token));
 
+export const PENDING_PAGE_SIZES = [10, 25, 50, 100];
 export const PENDING_PAGE_SIZE = 50;
 
 export const getPendingFolders = (token: string, kind: IngestionKind) =>
@@ -106,13 +107,13 @@ export const getPendingFolders = (token: string, kind: IngestionKind) =>
 export const getPendingFiles = (
   token: string,
   kind: IngestionKind,
-  folder: string,
   offset: number,
   q: string,
+  limit: number = PENDING_PAGE_SIZE,
 ) =>
   http.get<{ total: number; items: PendingFile[] }>("/admin/ingestion/pending/files", {
     ...bearer(token),
-    params: { kind, folder, offset, limit: PENDING_PAGE_SIZE, q },
+    params: { kind, offset, limit, q },
   });
 
 export const resetPendingFailures = (token: string, kind: IngestionKind, paths: string[]) =>

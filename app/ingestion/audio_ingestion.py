@@ -362,7 +362,7 @@ async def scheduled_audio_indexing(force=False, limit=None, folder_path=None, sh
     syncer = SharePointSync(
         DOWNLOAD_DIR, force=force, limit=limit, folder_path=folder_path
     )
-    # Only the folders the admin panel selected (everything until it is configured)
+    # Only the folders the admin panel selected (none until the panel enables some)
     folders = load_folders()
     syncer.folder_filter = folder_filter(folders)
     updated_files = syncer.run()

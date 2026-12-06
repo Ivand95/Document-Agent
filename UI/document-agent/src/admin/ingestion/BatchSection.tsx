@@ -1,17 +1,18 @@
-import { Button, Checkbox, CircularProgress, Tab, Tabs, TextField } from "@mui/material";
+import { Button, Checkbox, LinearProgress, Tab, Tabs, TextField } from "@mui/material";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { apiErrorMessage } from "../../utils/apiError";
 import {
   PENDING_PAGE_SIZE,
+  PENDING_PAGE_SIZES,
   getIngestionReport,
   getPendingFiles,
-  getPendingFolders,
   requestIngestionRun,
   resetPendingFailures,
   type IngestionKind,
   type PendingFile,
-  type PendingFolder,
+  type TargetReport,
 } from "../../utils/api/ingestion";
+import { DataTable } from "../components/DataTable";
 import { MAX_SELECTION, isRunWaiting, toggleSelection } from "./selection";
 
 const POLL_MS = 30_000;
@@ -19,20 +20,20 @@ const FILTER_DEBOUNCE_MS = 400;
 
 type Message = { ok: boolean; text: string };
 
-interface FolderFilesProps {
+interface PendingFilesProps {
   token: string;
   kind: IngestionKind;
-  folder: string;
   selected: string[];
   onToggle: (path: string) => void;
   onReset: (paths: string[]) => Promise<void>;
   refreshKey: number;
 }
 
-const FolderFiles = ({ token, kind, folder, selected, onToggle, onReset, refreshKey }: FolderFilesProps) => {
+const PendingFiles = ({ token, kind, selected, onToggle, onReset, refreshKey }: PendingFilesProps) => {
   const [filter, setFilter] = useState("");
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = useState(PENDING_PAGE_SIZE);
   const [files, setFiles] = useState<{ total: number; items: PendingFile[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -47,7 +48,7 @@ const FolderFiles = ({ token, kind, folder, selected, onToggle, onReset, refresh
 
   useEffect(() => {
     let stale = false;
-    getPendingFiles(token, kind, folder, offset, q)
+    getPendingFiles(token, kind, offset, q, limit)
       .then(({ data }) => {
         if (stale) return;
         setFiles(data);
@@ -59,7 +60,7 @@ const FolderFiles = ({ token, kind, folder, selected, onToggle, onReset, refresh
     return () => {
       stale = true;
     };
-  }, [token, kind, folder, offset, q, refreshKey, reloadKey]);
+  }, [token, kind, offset, q, limit, refreshKey, reloadKey]);
 
   const full = selected.length >= MAX_SELECTION;
   const total = files?.total ?? 0;
@@ -72,70 +73,68 @@ const FolderFiles = ({ token, kind, folder, selected, onToggle, onReset, refresh
         value={filter}
         onChange={(e) => setFilter(e.target.value)}
       />
-      {error && <p className="admin-msg admin-msg--error">{error}</p>}
-      {!files ? (
-        !error && <CircularProgress size={18} />
-      ) : files.items.length === 0 ? (
-        <p className="admin-muted">No hay archivos pendientes.</p>
-      ) : (
-        <ul className="admin-files">
-          {files.items.map((f) => {
-            const checked = selected.includes(f.path);
-            return (
-              <li key={f.path}>
-                <label>
-                  <Checkbox
-                    size="small"
-                    checked={checked}
-                    disabled={!checked && full}
-                    onChange={() => onToggle(f.path)}
-                  />
-                  {f.name}
-                </label>
-                {f.blocked && (
-                  <>
-                    {" "}
-                    <span className="admin-badge" title={f.last_error ?? undefined}>
-                      con error ({f.failures})
-                    </span>{" "}
-                    <Button
-                      size="small"
-                      onClick={() => onReset([f.path]).then(() => setReloadKey((n) => n + 1))}
-                    >
-                      Reintentar
-                    </Button>
-                  </>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {total > PENDING_PAGE_SIZE && (
-        <div className="admin-actions">
-          <Button size="small" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PENDING_PAGE_SIZE))}>
-            Anterior
-          </Button>
-          <span className="admin-muted">
-            {offset + 1}–{Math.min(offset + PENDING_PAGE_SIZE, total)} de {total}
-          </span>
-          <Button
-            size="small"
-            disabled={offset + PENDING_PAGE_SIZE >= total}
-            onClick={() => setOffset(offset + PENDING_PAGE_SIZE)}
-          >
-            Siguiente
-          </Button>
-        </div>
-      )}
+      <DataTable
+        caption="Archivos pendientes"
+        rows={files ? files.items : null}
+        rowKey={(f) => f.path}
+        error={error}
+        emptyText="No hay archivos pendientes."
+        pagination={{
+          offset,
+          limit,
+          total,
+          onChange: setOffset,
+          pageSizes: PENDING_PAGE_SIZES,
+          onLimitChange: (n) => {
+            setLimit(n);
+            setOffset(0);
+          },
+        }}
+        columns={[
+          {
+            key: "select",
+            header: "",
+            render: (f) => {
+              const checked = selected.includes(f.path);
+              return (
+                <Checkbox
+                  size="small"
+                  checked={checked}
+                  disabled={!checked && full}
+                  onChange={() => onToggle(f.path)}
+                  inputProps={{ "aria-label": `Seleccionar ${f.name}` }}
+                />
+              );
+            },
+          },
+          { key: "name", header: "Archivo", render: (f) => f.name },
+          { key: "folder", header: "Carpeta", render: (f) => f.folder },
+          {
+            key: "status",
+            header: "Estado",
+            render: (f) =>
+              f.blocked ? (
+                <>
+                  <span className="admin-badge" title={f.last_error ?? undefined}>
+                    con error ({f.failures})
+                  </span>{" "}
+                  <Button size="small" onClick={() => onReset([f.path]).then(() => setReloadKey((n) => n + 1))}>
+                    Reintentar
+                  </Button>
+                </>
+              ) : (
+                "Pendiente"
+              ),
+          },
+        ]}
+      />
     </div>
   );
 };
 
 export const BatchSection = ({ token }: { token: string }) => {
   const [kind, setKind] = useState<IngestionKind>("audio");
-  const [folders, setFolders] = useState<PendingFolder[] | null>(null);
-  const [open, setOpen] = useState<string | null>(null);
+  const [progress, setProgress] = useState<TargetReport | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [runActive, setRunActive] = useState(false);
@@ -147,9 +146,9 @@ export const BatchSection = ({ token }: { token: string }) => {
   const load = useCallback(async () => {
     const requested = kind;
     try {
-      const [f, r] = await Promise.all([getPendingFolders(token, requested), getIngestionReport(token)]);
+      const r = await getIngestionReport(token);
       if (kindRef.current !== requested) return;
-      setFolders(f.data.folders);
+      setProgress(r.data.report?.[requested] ?? null);
       setRunActive(!!r.data.status?.running || isRunWaiting(r.data.run_request));
     } catch (e) {
       if (kindRef.current === requested) setMessage({ ok: false, text: apiErrorMessage(e) });
@@ -167,8 +166,7 @@ export const BatchSection = ({ token }: { token: string }) => {
 
   const changeKind = (next: IngestionKind) => {
     setKind(next);
-    setFolders(null);
-    setOpen(null);
+    setProgress(null);
     setSelected([]);
     setMessage(null);
   };
@@ -210,37 +208,29 @@ export const BatchSection = ({ token }: { token: string }) => {
         <Tab value="docs" label="Documentos" />
       </Tabs>
 
-      {!folders ? (
-        <CircularProgress size={22} />
-      ) : folders.length === 0 ? (
-        <p className="admin-muted">No hay archivos pendientes.</p>
-      ) : (
-        folders.map((f) => (
-          <details
-            key={f.folder}
-            open={open === f.folder}
-            onToggle={(e) => {
-              const isOpen = e.currentTarget.open;
-              setOpen((cur) => (isOpen ? f.folder : cur === f.folder ? null : cur));
-            }}
-          >
-            <summary>
-              {f.folder} — {f.pending} pendiente(s){f.blocked > 0 ? `, ${f.blocked} con error` : ""}
-            </summary>
-            {open === f.folder && (
-              <FolderFiles
-                token={token}
-                kind={kind}
-                folder={f.folder}
-                selected={selected}
-                onToggle={(p) => setSelected((cur) => toggleSelection(cur, p))}
-                onReset={reset}
-                refreshKey={refreshKey}
-              />
-            )}
-          </details>
-        ))
+      {progress && progress.remote > 0 && (
+        <div>
+          <LinearProgress
+            variant="determinate"
+            value={Math.min(100, (progress.indexed / progress.remote) * 100)}
+            aria-label="Archivos indexados"
+          />
+          <p className="admin-muted">
+            Indexados: {progress.indexed} de {progress.remote} (
+            {Math.round((progress.indexed / progress.remote) * 100)}%) · pendientes: {progress.pending}
+          </p>
+        </div>
       )}
+      {runActive && <LinearProgress aria-label="Carga en curso" />}
+
+      <PendingFiles
+        token={token}
+        kind={kind}
+        selected={selected}
+        onToggle={(p) => setSelected((cur) => toggleSelection(cur, p))}
+        onReset={reset}
+        refreshKey={refreshKey}
+      />
 
       <p className="admin-muted">Seleccionados: {selected.length}/{MAX_SELECTION}</p>
       <div className="admin-actions">

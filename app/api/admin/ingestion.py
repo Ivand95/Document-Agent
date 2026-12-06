@@ -148,7 +148,7 @@ def pending_folders(kind: Literal["docs", "audio"], _claims: dict = Depends(requ
 @router.get("/ingestion/pending/files")
 def pending_files(
     kind: Literal["docs", "audio"],
-    folder: str,
+    folder: str | None = None,
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=100),
     q: str | None = None,

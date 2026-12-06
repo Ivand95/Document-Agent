@@ -372,8 +372,8 @@ class FolderSelectionTest(unittest.TestCase):
         s.folder_filter = ingestion_config.folder_filter(allowed)
         return s
 
-    def test_no_configuration_means_everything(self):
-        self.assertIsNone(ingestion_config.folder_filter({}))
+    def test_no_configuration_means_nothing(self):
+        self.assertFalse(ingestion_config.folder_filter({})("1031"))
 
     def test_unselected_and_new_folders_are_left_out(self):
         s = self.syncer({"1031": {"enabled": True}, "1032": {"enabled": False}})

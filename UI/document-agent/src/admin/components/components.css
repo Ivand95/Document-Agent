@@ -45,6 +45,12 @@
   text-align: right;
 }
 
+.admin-page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .admin-pagination {
   display: flex;
   flex-wrap: wrap;

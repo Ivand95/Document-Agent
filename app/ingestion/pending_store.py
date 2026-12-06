@@ -63,11 +63,14 @@ def folder_summary(kind: str) -> list[dict]:
                   key=lambda r: r["folder"])
 
 
-def list_files(kind: str, folder: str, offset: int = 0, limit: int = 50, query: str | None = None) -> dict:
-    q = _table().select(_COLUMNS, count="exact").eq("kind", kind).eq("folder", folder)
+def list_files(kind: str, folder: str | None = None, offset: int = 0, limit: int = 50, query: str | None = None) -> dict:
+    """Pending files of a kind, all folders unless `folder` is given, in the order the next batch takes them."""
+    q = _table().select(_COLUMNS, count="exact").eq("kind", kind)
+    if folder is not None:
+        q = q.eq("folder", folder)
     if query:
         q = q.ilike("name", f"*{query}*")
-    res = q.order("name").order("path").range(offset, offset + limit - 1).execute()
+    res = q.order("folder").order("name").order("path").range(offset, offset + limit - 1).execute()
     return {"total": res.count or 0, "items": [_with_blocked(r) for r in res.data]}
 
 

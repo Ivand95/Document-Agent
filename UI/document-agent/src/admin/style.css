@@ -218,6 +218,12 @@
   font-weight: 600;
 }
 
+.admin-table th.admin-num,
+.admin-table td.admin-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .admin-table select {
   min-width: 190px;
   padding: 6px 8px;
