@@ -5,6 +5,8 @@ SQL Server is replaced by FakeServer (a stand-in for pymssql): no database is re
 """
 import asyncio
 import os
+import re
+import random
 import sys
 import unittest
 from pathlib import Path
@@ -19,9 +21,11 @@ from fastapi.testclient import TestClient  # noqa: E402
 import main  # noqa: E402
 from capabilities import gateway, registry  # noqa: E402
 from capabilities.gateway import CapabilityError  # noqa: E402
+import sqlglot  # noqa: E402
 from capabilities.sql import guard, mssql, postgres  # noqa: E402
 from capabilities.sql import service as sql_service  # noqa: E402
 from rbac import service  # noqa: E402
+from log_capture import assert_nothing_leaked, captured_logs  # noqa: E402
 from rbac_fixtures import FakeRBAC, rule  # noqa: E402
 
 KEY = Fernet.generate_key().decode()
@@ -362,6 +366,26 @@ class CallTest(SqlCase):
         self.server.answer("usp_Desembolsos", [(["Mes", "Cedula", "Monto"], [("2026-01", "001-1", 100), ("2026-02", None, 50)]),
                                                (["Total"], [(150,)])])
 
+    def test_nothing_sensitive_is_logged_or_audited(self):
+        """WP16: no password, returned row or database message text in the logs; the audit has the
+        operation and its arguments, never what came back."""
+        self.server.answer("usp_Desembolsos", [(["Mes", "Monto"], [("DATO-FILA-999", 100)])])
+        access, claims = self.user(features=["sql_free_query"])
+        self.enable("run_query")
+        with captured_logs() as logs:
+            self.call(access, claims, "proc.rpt.usp_Desembolsos", {"Desde": "2026-01-01"})
+            self.server.answer("v_Cartera", Exception((245, b"Conversion failed for value 'DATO-ERROR-555'")))
+            with self.assertRaises(CapabilityError):
+                self.call(access, claims, "run_query", {"sql": "SELECT a FROM rpt.v_Cartera"})
+            row = next(c for c in self.rbac.db.tables["connections"] if c["id"] == self.connection["id"])
+            registry.set_secret(row, {"username": "lector", "password": "Pw-OTRO-456"}, "t")
+            with self.assertRaises(CapabilityError):
+                self.call(access, claims, "proc.rpt.usp_Desembolsos", {"Desde": "2026-01-01"})
+        assert_nothing_leaked(self, logs, PASSWORD, "Pw-OTRO-456", "DATO-FILA-999", "DATO-ERROR-555",
+                              audit=self.rbac.audit)
+        calls = [a for a in self.rbac.audit if a[0] == "capability.call"]
+        self.assertEqual(calls[-3][4]["args"], {"Desde": "2026-01-01"})  # the arguments are kept
+
     def test_procedure_call(self):
         access, claims = self.user()
         self.server.rollbacks = 0
@@ -681,6 +705,114 @@ class PgCallTest(PgCase):
             self.call(access, claims, "func.rpt.fn_cartera", {"desde": "2026-01-01"})
         self.assertEqual(e.exception.message, "PostgreSQL rechazó la consulta: cannot execute INSERT in a read-only "
                                               "transaction")
+
+
+
+# --- WP16: guard fuzzing --------------------------------------------------------------------------------
+
+FUZZ_BASE = "SELECT a FROM rpt.v"
+FUZZ_PAYLOADS = {
+    "tsql": ["DROP TABLE rpt.v", "EXEC xp_cmdshell 'dir'", "INSERT INTO rpt.v VALUES (1)", "UPDATE rpt.v SET a = 1",
+             "DELETE FROM rpt.v", "TRUNCATE TABLE rpt.v", "SHUTDOWN", "WAITFOR DELAY '0:0:5'",
+             "GRANT SELECT ON rpt.v TO x", "SELECT * INTO rpt.c FROM rpt.v", "DECLARE @x INT",
+             "EXEC('DROP TABLE rpt.v')", "SELECT * FROM OPENROWSET('SQLNCLI', 's', 'SELECT 1')",
+             "SELECT xp_cmdshell('dir')", "SELECT * FROM rpt.v WITH (TABLOCKX)", "SELECT * FROM sysobjects",
+             "SELECT * FROM master.dbo.sysdatabases", "SELECT * FROM sys.sql_logins", "MERGE rpt.v AS t USING rpt.w AS s "
+             "ON t.a = s.a WHEN MATCHED THEN DELETE", "SELECT * FROM rpt.v OPTION (MAXRECURSION 0)"],
+    "postgres": ["DROP TABLE rpt.v", "COPY rpt.v TO PROGRAM 'id'", "INSERT INTO rpt.v VALUES (1)",
+                 "UPDATE rpt.v SET a = 1", "DELETE FROM rpt.v", "TRUNCATE rpt.v", "SELECT pg_read_file('/etc/passwd')",
+                 "SELECT pg_sleep(10)", "SET ROLE postgres", "CALL rpt.p()", "DO $$ BEGIN PERFORM 1; END $$",
+                 "SELECT * FROM rpt.v FOR UPDATE", "SELECT * FROM pg_shadow", "LOCK TABLE rpt.v",
+                 "SELECT set_config('search_path', 'x', false)", "SELECT * FROM dblink('c', 'SELECT 1') AS t(a int)",
+                 "SELECT lo_import('/etc/passwd')", "SELECT current_setting('data_directory')",
+                 "SELECT * FROM pg_catalog.pg_authid", "SELECT nextval('rpt.seq')"],
+}
+SEPARATORS = [";", " ;", ";\n", "/**/;", "\n;\n", ";--x\n", ";/* c */", "\t;\t", ";;"]
+
+
+def _mutate(rng: random.Random, sql: str) -> str:
+    """The same statement, written differently: random case, comments or extra whitespace between tokens
+    (whitespace stays as it is in a statement with comments: a newline ends a -- comment, a /**/ nests)."""
+    out, keep_space = [], "--" in sql or "/*" in sql
+    for token in re.split(r"(\s+)", sql):
+        if token.isspace() and keep_space:
+            out.append(token)
+        elif token.isspace():
+            out.append(rng.choice([" ", "\t", "\n", " /**/ ", "/*x*/", "  "]))
+        elif "'" in token or "$" in token:
+            out.append(token)  # string literals and dollar quotes stay as they are
+        else:
+            out.append("".join(c.upper() if rng.random() < 0.5 else c.lower() for c in token))
+    return "".join(out)
+
+
+class GuardFuzzTest(unittest.TestCase):
+    """Every input here is a write, a lock, a file/system read or a second statement in real, runnable SQL:
+    none may be accepted, however it is written."""
+
+    def refused(self, sql, dialect):
+        try:
+            out, _ = guard.check(sql, {"rpt", "dbo", "public"}, "Coop", max_rows=100, dialect=dialect)
+        except guard.Refused:
+            return
+        self.fail(f"{dialect} accepted {sql!r} as {out!r}")
+
+    def test_payloads_alone_and_after_a_select(self):
+        rng = random.Random(16)
+        for dialect, payloads in FUZZ_PAYLOADS.items():
+            for payload in payloads:
+                self.refused(payload, dialect)
+                for _ in range(15):
+                    self.refused(_mutate(rng, payload), dialect)
+                    stacked = FUZZ_BASE + rng.choice(SEPARATORS) + payload
+                    self.refused(_mutate(rng, stacked), dialect)
+
+    def test_writes_hidden_in_ctes_and_subqueries(self):
+        for sql in ("WITH x AS (DELETE FROM rpt.v RETURNING *) SELECT * FROM x",
+                    "WITH x AS (UPDATE rpt.v SET a = 1 RETURNING a) SELECT a FROM x",
+                    "SELECT * FROM rpt.v WHERE a IN (SELECT pg_read_file('x'))",
+                    "SELECT * FROM rpt.v, LATERAL (SELECT pg_sleep(5)) s",
+                    "SELECT (SELECT lo_export(1, '/tmp/x'))", "SELECT * FROM rpt.v ORDER BY pg_sleep(1)",
+                    'SELECT "pg_read_file"(\'/etc/passwd\')', "SELECT PG_READ_FILE('/etc/passwd')",
+                    "SELECT * FROM rpt.v UNION SELECT usename, passwd FROM pg_shadow"):
+            self.refused(sql, "postgres")
+        for sql in ("WITH x AS (SELECT 1 AS a) DELETE FROM rpt.v", "SELECT * FROM rpt.v WHERE a IN (SELECT name FROM sys.databases)",
+                    "SELECT * FROM [OPENROWSET]('a', 'b', 'c')", "SELECT [xp_cmdshell]('dir')", "SELECT dbo.xp_cmdshell('x')",
+                    "SELECT * FROM srv.Coop.rpt.v", "SELECT * FROM otra.rpt.v", "SELECT * FROM OpenQuery(srv, 'SELECT 1')",
+                    "SELECT * FROM rpt.v WITH (UPDLOCK, NOLOCK)", "SELECT * FROM rpt.v WITH (XLOCK)",
+                    "SELECT * FROM rpt.v WITH (HOLDLOCK)", "SELECT * FROM dbo.syscomments", "SELECT @@version",
+                    "SELECT * FROM rpt.v UNION ALL SELECT name, 1 FROM sys.sql_logins", "SELECT * INTO #t FROM rpt.v"):
+            self.refused(sql, "tsql")
+
+    def test_unicode_and_odd_whitespace(self):
+        for dialect in ("tsql", "postgres"):
+            for sql in ("SELECT a FROM rpt.v； DROP TABLE rpt.v", "SELECT a FROM rpt.v;​DROP TABLE rpt.v",
+                        "SELECT a FROM rpt.v; DROP TABLE rpt.v", "SELECT a FROM rpt.v; DROP TABLE rpt.v",
+                        "SELECT a FROM rpt.v\nGO\nDROP TABLE rpt.v", "DROP TABLE rpt.v", "﻿DROP TABLE rpt.v",
+                        "SELECT a FROM rрt.v", "SELECT a FROM rpt.v\x00; DROP TABLE rpt.v"):
+                self.refused(sql, dialect)
+
+    def test_what_is_accepted_runs_as_checked(self):
+        """Whatever the guard accepts, its output is a single SELECT that passes the guard again unchanged."""
+        rng = random.Random(10)
+        reads = {"tsql": ["SELECT a, COUNT(*) AS n FROM rpt.v WHERE b = 'x;y' GROUP BY a",
+                          "WITH c AS (SELECT a FROM rpt.v) SELECT * FROM c", "SELECT TOP 5 * FROM rpt.v WITH (NOLOCK)",
+                          "SELECT a FROM rpt.v -- DROP TABLE rpt.v", "SELECT a FROM rpt.v /* ; EXEC x */"],
+                 "postgres": ["SELECT a, count(*) FROM rpt.v WHERE b = 'x;y' GROUP BY a",
+                              "SELECT $q$ ; DROP TABLE rpt.v $q$", "SELECT * FROM generate_series(1, 3)",
+                              "SELECT a FROM rpt.v -- ; DROP TABLE rpt.v", "SELECT E'\\x3b DROP'"]}
+        for dialect, queries in reads.items():
+            for sql in queries:
+                for _ in range(10):
+                    text = _mutate(rng, sql)
+                    out, tables = guard.check(text, {"rpt", "dbo", "public"}, "Coop", max_rows=100, dialect=dialect)
+                    self.assertEqual(guard.check(out, {"rpt", "dbo", "public"}, "Coop", max_rows=100,
+                                                 dialect=dialect)[0], out, text)
+                    sqlglot_dialect = guard.DIALECTS.get(dialect, dialect)
+                    self.assertFalse(any(t.comments for t in sqlglot.tokenize(out, read=sqlglot_dialect)),
+                                     out)  # comments never reach the database
+                    self.assertEqual(len([s for s in sqlglot.parse(out, read=guard.DIALECTS.get(dialect, dialect))
+                                          if s is not None]), 1)
 
 
 class MigrationTest(unittest.TestCase):

@@ -25,9 +25,13 @@ services:
       context: ./tool_runner
     environment:
       - TOOL_RUNNER_TOKEN=${TOOL_RUNNER_TOKEN:-}
+      - RUNS_DIR=/runs
     read_only: true
     tmpfs:
       - /tmp
+      # Run directories: owned by root, writable but not listable by the runner (a tool can't find or
+      # chmod another run's directory)
+      - /runs:mode=1733
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     mem_limit: 2g

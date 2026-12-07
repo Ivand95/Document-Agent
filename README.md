@@ -177,6 +177,10 @@ copies the server's tools into the whitelist: they start disabled and not read-o
 whose description or schema changes upstream is disabled again. In a chat, users can switch off the MCP
 servers they were given for that conversation (`GET /me/mcps`; WebSocket frames `{"type": "mcps"}` and
 `{"type": "mcp_toggle", "key": ..., "enabled": false}`; `disabled_mcps` in `POST /chat`).
+The client only connects to the URL's host and the hosts in config `extra_hosts` (e.g. an OAuth
+authorization server on another host, up to 5): every request is checked, OAuth discovery, token refreshes
+and redirects included, and redirects are never followed. Link-local (169.254.x.x, the cloud metadata
+service), multicast and reserved addresses are refused as URLs.
 
 ### Meta Ads (read-only)
 
@@ -247,9 +251,12 @@ PostgreSQL). A PostgreSQL capability can't point at the app's own database (any 
 - `list_tables`, `describe_table` and `run_query` (created with it, disabled). `run_query` runs SQL written by
   the model; only users with the feature `sql_free_query` see or call it. Every query goes through the guard
   (`capabilities/sql/guard.py`, sqlglot in the capability's dialect): one SELECT on the allowed schemas, no
-  INTO/EXEC/COPY/row locks, none of the functions that reach outside the database or change the session
-  (OPENROWSET, xp_...; pg_read_file, dblink, lo_*, pg_sleep, set_config...), no other database or linked
-  server, with `TOP` / `LIMIT max_rows`.
+  INTO/EXEC/COPY/row locks, no locking table hints (only NOLOCK/READUNCOMMITTED/NOWAIT/READPAST) or
+  `OPTION (...)`, none of the functions that reach outside the database or change the session (OPENROWSET,
+  xp_...; pg_read_file, dblink, lo_*, pg_sleep, set_config, current_setting, nextval...), no system
+  catalogs reached by an unqualified name (PostgreSQL `pg_*`, which resolve to pg_catalog; SQL Server's
+  compatibility views like `sysobjects`, `syscomments`), no other database or linked server, with `TOP` /
+  `LIMIT max_rows`. `tests/test_sql.py` fuzzes it (stacked statements, comments, case, CTEs, Unicode).
 - Routines: `POST /admin/capabilities/{id}/discover` imports, from the allowed schemas, SQL Server stored
   procedures as `proc.<schema>.<name>` (OUTPUT, table-valued and binary parameters are skipped) and
   PostgreSQL functions as `func.<schema>.<name>` (called as `SELECT * FROM schema.name(arg => $1, ...)`;
@@ -292,7 +299,12 @@ because the runner was down is tested again automatically `CODE_TOOLS_RETRY_AFTE
 its upload or last attempt, up to `CODE_TOOLS_MAX_RETRIES` (3) times (audited as `code_tool.test` by
 `system`); after that, by hand with `POST /admin/code-tools/versions/{id}/test`. Every upload
 is a new version, and `POST /admin/code-tools/{id}/rollback` returns to an earlier approved one. At run time
-`ctx.llm` goes back through the app's model gateway with a short-lived per-run token. The runner's
+`ctx.llm` goes back through the app's model gateway with a short-lived per-run token. Only the approved
+version runs: at run time the app checks again that the active version is approved, belongs to the tool
+and that its files still match their hash. In the runner, each run's directory is inside `RUNS_DIR`
+(docker-compose: a root-owned tmpfs, mode 1733, so a tool can't list or change it to find other runs), the
+runner process is marked not dumpable (a tool can't read its token through `/proc`), and a tool has at most
+`RUN_MAX_PROCESSES` (64) processes. The runner's
 libraries are `tool_runner/requirements.txt` (empty: standard library only, until the list is agreed).
 For testing, `ALLOW_SUPER_ADMIN_SELF_APPROVAL=true` lets a `super_admin` approve or reject their own
 upload (migration 0015: the version is marked `self_approved`, also in the audit log). The API refuses to

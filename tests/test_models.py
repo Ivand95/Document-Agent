@@ -20,6 +20,7 @@ from core import llm  # noqa: E402
 from providers import gateway, registry, usage  # noqa: E402
 from providers.gateway import ModelError  # noqa: E402
 from rbac import catalog, service  # noqa: E402
+from log_capture import assert_nothing_leaked, captured_logs  # noqa: E402
 from rbac_fixtures import FakeRBAC, rule, seed_data  # noqa: E402
 
 KEY = Fernet.generate_key().decode()
@@ -162,6 +163,19 @@ class GatewayTest(ModelsCase):
         self.assertEqual((row["cost_usd"], row["cost_source"], row["outcome"]), (0.0021, "provider", "ok"))
         self.assertNotIn("hola", str(row))
         self.assertNotIn("hecho", str(row))
+
+    def test_the_key_and_messages_are_not_logged(self):
+        """WP16: provider errors can quote the key; neither it nor the messages reach the logs or usage rows."""
+        access, _ = self.user()
+        with captured_logs() as logs, mock.patch.object(llm, "client") as client:
+            client.return_value.chat.completions.create.side_effect = RuntimeError(
+                f"Incorrect API key provided: {OR_KEY}. Request: hola")
+            with self.assertRaises(ModelError):
+                self.chat(access)
+            client.return_value.chat.completions.create.side_effect = None
+            client.return_value.chat.completions.create.return_value = response("RESPUESTA-777", 10, 5)
+            self.chat(access)
+        assert_nothing_leaked(self, logs, OR_KEY, "RESPUESTA-777", "Request: hola", audit=self.usage_rows())
 
     def test_refusals(self):
         access, _ = self.user()

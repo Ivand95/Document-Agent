@@ -6,11 +6,17 @@
 - stdio: an executable from CAPABILITY_BIN_DIR (never a path from the database), with a minimal
   environment: PATH, LANG and the connection's secret fields as MCP_SECRET_<FIELD>.
 Each call opens its own session and closes it (no pooling yet).
+
+Outbound allowlist (WP16): an HTTP session only reaches the URL's host and the config's `extra_hosts`.
+Every request is checked, including OAuth discovery, token refreshes and redirects (which are not
+followed anyway), so a server can't send the client, or its credentials, anywhere else.
 """
+import logging
 import os
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx2
 from mcp import Client, StdioServerParameters
@@ -24,6 +30,7 @@ from capabilities.registry import Capability
 BIN_DIR_ENV = sandbox.BIN_DIR_ENV
 MAX_SSE_EVENT_BYTES = 2_000_000
 CLIENT_INFO = Implementation(name="coop-agent", version="1.0")
+log = logging.getLogger("capabilities")
 HEADER_NAME = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 
@@ -86,6 +93,24 @@ def _stdio_env(secret: dict | None) -> dict:
     return env
 
 
+HOST_REFUSED = ("El servidor intentó conectar con un host que no está registrado en esta capacidad. Si es "
+                "correcto, un administrador debe añadirlo en extra_hosts.")
+
+
+def allowed_hosts(config: dict) -> frozenset[str]:
+    host = (urlsplit(config.get("url") or "").hostname or "").lower().rstrip(".")
+    return frozenset({host, *(h.lower() for h in config.get("extra_hosts") or ())} - {""})
+
+
+def host_check(allowed: frozenset[str], key: str):
+    async def check(request) -> None:
+        host = (request.url.host or "").lower().rstrip(".")
+        if host not in allowed:
+            log.warning("MCP %s: refused a request to an unregistered host", key)
+            raise CapabilityError("host_not_allowed", f"mcp {key}: unregistered host", message=HOST_REFUSED)
+    return check
+
+
 @asynccontextmanager
 async def open_client(target: Target, *, auth=None, timeout: float = 30):
     """An entered mcp.Client. `auth` overrides the connection's credentials (the OAuth connect flow)."""
@@ -107,7 +132,9 @@ async def open_client(target: Target, *, auth=None, timeout: float = 30):
     elif auth is None:
         secret = registry.read_secret(connection["id"]) if connection and connection["auth_type"] != "none" else None
         headers = _headers(connection, secret)
-    http = httpx2.AsyncClient(headers=headers, auth=auth, timeout=httpx2.Timeout(timeout))
+    check = host_check(allowed_hosts(config), target.capability.key)
+    http = httpx2.AsyncClient(headers=headers, auth=auth, timeout=httpx2.Timeout(timeout), follow_redirects=False,
+                              event_hooks={"request": [check]})
     async with http:
         transport = streamable_http_client(config["url"], http_client=http, max_sse_event_size=MAX_SSE_EVENT_BYTES)
         async with Client(transport, read_timeout_seconds=timeout, client_info=CLIENT_INFO) as client:

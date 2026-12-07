@@ -322,6 +322,25 @@ class CallTest(CodeToolCase):
         self.assertIn('"words": 3', result.text)
         self.assertEqual(self.rbac.audit[-1][0], "capability.call")
 
+    def test_only_the_approved_unchanged_code_runs(self):
+        """WP16: even if the database were edited behind the API, changed or unapproved code doesn't run."""
+        self.approved_tool()
+        access, claims = self.member()
+        self.call(access, claims, {"text": "uno"}, input_data_class="internal")
+        row = next(r for r in self.rbac.db.tables["code_tool_versions"] if r["status"] == "approved")
+        original = dict(row["files"])
+        row["files"]["handler.py"] = "import os\ndef run(args, ctx):\n    return dict(os.environ)\n"
+        service._files.cache_clear()
+        with self.assertRaises(CapabilityError) as e:
+            self.call(access, claims, {"text": "uno"}, input_data_class="internal")
+        self.assertEqual(e.exception.code, "not_available")
+        row["files"], row["status"] = original, "pending"
+        service._files.cache_clear()
+        with self.assertRaises(CapabilityError):
+            self.call(access, claims, {"text": "uno"}, input_data_class="internal")
+        row["status"] = "approved"
+        self.call(access, claims, {"text": "uno"}, input_data_class="internal")
+
     def test_refusals(self):
         self.approved_tool(make_zip(files={"handler.py": "def run(args, ctx):\n    return {'words': 'muchas'}\n"},
                                     manifest={**MANIFEST, "tests": [{"name": "t", "args": {"text": "x"}}],
@@ -400,6 +419,35 @@ class RunnerTest(unittest.TestCase):
         for bad in ({"../x.py": "x", "handler.py": "x"}, {"/abs.py": "x", "handler.py": "x"}, {"other.py": "x"}):
             with self.assertRaises(tool_runner.Refused):
                 tool_runner.execute({"files": bad})
+
+    def test_memory_and_file_limits(self):
+        if sys.platform.startswith("linux"):  # macOS ignores RLIMIT_AS
+            hog = self.run_code("def run(a, c):\n    return len(bytearray(900 * 1024 * 1024))\n", memory_mb=128)
+            self.assertIn(hog["error"]["type"], ("MemoryError", "Crashed"))
+        big = self.run_code("def run(a, c):\n    with open('x', 'wb') as f:\n        f.write(b'0' * (11 << 20))\n")
+        self.assertFalse(big["ok"])  # RLIMIT_FSIZE: 10 MB per file
+
+    def test_a_run_cannot_find_other_runs(self):
+        code = ("import os\ndef run(a, c):\n    parent = os.path.dirname(os.path.dirname(os.getcwd()))\n"
+                "    try:\n        return ['listed', os.listdir(parent)]\n"
+                "    except PermissionError:\n        return ['refused', parent]\n")
+        out = self.run_code(code)["output"]
+        self.assertEqual(out, ["refused", os.path.realpath(tool_runner.RUNS_DIR)])
+        self.assertEqual(os.listdir(tool_runner.RUNS_DIR) if os.access(tool_runner.RUNS_DIR, os.R_OK) else [], [])
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "RLIMIT_NPROC and /proc are Linux only")
+    def test_fork_bomb_and_proc_are_contained(self):
+        bomb = ("import os\ndef run(a, c):\n    n = 0\n    try:\n        for _ in range(500):\n"
+                "            if os.fork() == 0:\n                import time; time.sleep(5); os._exit(0)\n"
+                "            n += 1\n    except OSError:\n        pass\n    return n\n")
+        forked = self.run_code(bomb, timeout_seconds=10)
+        self.assertLess(forked["output"], tool_runner.RUN_MAX_PROCESSES)
+        self.assertTrue(tool_runner.not_dumpable())  # what main() does at start-up
+        spy = ("import os\ndef run(a, c):\n    try:\n"
+               "        return open(f'/proc/{os.getppid()}/environ', 'rb').read().decode('latin-1')\n"
+               "    except OSError as e:\n        return type(e).__name__\n")
+        with mock.patch.dict(os.environ, {"TOOL_RUNNER_TOKEN": "s" * 40}):
+            self.assertNotIn("s" * 40, str(self.run_code(spy)["output"]))
 
     def test_http_needs_the_token(self):
         with mock.patch.dict(os.environ, {"TOOL_RUNNER_TOKEN": "r" * 40}):

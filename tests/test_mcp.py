@@ -452,5 +452,64 @@ class ConfigTest(unittest.TestCase):
             transport._headers({"auth_type": "token", "config": {"header": "Bad Header:"}}, {"token": "t"})
 
 
+class OutboundTest(unittest.TestCase):
+    """WP16: the client only reaches the URL's host and the config's extra_hosts."""
+
+    def test_config(self):
+        ok = configs.validate_config("mcp", {"url": "https://mcp.example.com/mcp",
+                                             "extra_hosts": ["Auth.Example.com.", "auth.example.com"]})
+        self.assertEqual(ok["extra_hosts"], ["auth.example.com"])
+        for bad in ({"url": "http://169.254.169.254/latest/meta-data"}, {"url": "https://169.254.169.254/x"},
+                    {"url": "http://[fe80::1]/mcp"}, {"url": "http://0.0.0.0:8080/mcp"},
+                    {"url": "http://[::ffff:169.254.169.254]/mcp"}, {"url": "http://224.0.0.1/mcp"},
+                    {"url": "https://mcp.example.com", "extra_hosts": ["https://evil.example.com"]},
+                    {"url": "https://mcp.example.com", "extra_hosts": ["evil.example.com/path"]},
+                    {"url": "https://mcp.example.com", "extra_hosts": ["169.254.169.254"]},
+                    {"url": "https://mcp.example.com", "extra_hosts": [f"h{i}.example.com" for i in range(6)]},
+                    {"transport": "stdio", "command": "tool", "extra_hosts": ["a.example.com"]}):
+            with self.assertRaises(ValueError, msg=bad):
+                configs.validate_config("mcp", bad)
+
+    def test_allowed_hosts(self):
+        allowed = transport.allowed_hosts({"url": "https://MCP.example.com:8443/mcp", "extra_hosts": ["auth.example.com"]})
+        self.assertEqual(allowed, frozenset({"mcp.example.com", "auth.example.com"}))
+        check = transport.host_check(allowed, "ads")
+        asyncio.run(check(httpx2.Request("POST", "https://mcp.example.com:8443/mcp")))
+        asyncio.run(check(httpx2.Request("POST", "https://auth.example.com/token")))
+        for url in ("https://evil.example.com/collect", "https://mcp.example.com.evil.net/", "http://169.254.169.254/"):
+            with self.assertRaises(CapabilityError) as e:
+                asyncio.run(check(httpx2.Request("GET", url)))
+            self.assertEqual(e.exception.code, "host_not_allowed")
+
+    def test_the_session_never_sends_to_another_host(self):
+        """A server (or its OAuth metadata) pointing the client elsewhere: the request never leaves."""
+        sent = []
+
+        class Recorder(httpx2.AsyncBaseTransport):
+            async def handle_async_request(self, request):
+                sent.append(str(request.url))
+                return httpx2.Response(200, json={})
+
+        @asynccontextmanager
+        async def fake_transport(url, http_client, **_):
+            http_client._transport = Recorder()
+            await http_client.get("https://mcp.example.com/mcp")
+            await http_client.get("https://attacker.example.net/steal")
+            yield None
+
+        capability = mock.Mock(key="ads", config={"url": "https://mcp.example.com/mcp"})
+        target = transport.Target(capability, None)
+
+        async def go():
+            async with transport.open_client(target):
+                pass
+
+        with mock.patch.object(transport, "streamable_http_client", fake_transport):
+            with self.assertRaises(CapabilityError) as e:
+                asyncio.run(go())
+        self.assertEqual(e.exception.code, "host_not_allowed")
+        self.assertEqual(sent, ["https://mcp.example.com/mcp"])
+
+
 if __name__ == "__main__":
     unittest.main()

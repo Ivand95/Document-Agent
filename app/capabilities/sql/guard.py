@@ -34,8 +34,22 @@ BLOCKED_FUNCTIONS = {
         r"^(pg_read_(binary_)?file|pg_ls_.*|pg_stat_file|lo_.*|dblink.*|(query|cursor|table|schema|database)_to_xml.*"
         r"|ts_stat|set_config|pg_sleep.*|pg_(terminate|cancel)_backend|pg_reload_conf|pg_rotate_logfile"
         r"|pg_(try_)?advisory.*|pg_notify|pg_logical_.*|pg_replication_.*|pg_create_.*|pg_drop_.*|pg_switch_wal"
-        r"|pg_promote|pg_backup_.*|pg_import_system_collations|pg_file_.*|pg_catalog\..*)$", re.I),
+        r"|pg_promote|pg_backup_.*|pg_import_system_collations|pg_file_.*|pg_catalog\..*"
+        r"|current_setting|nextval|setval)$", re.I),
 }
+# Tables an unqualified (or default-schema) name can reach although they are system catalogs (WP16):
+# PostgreSQL searches pg_catalog before the search_path, so `pg_shadow` is pg_catalog.pg_shadow; SQL Server
+# resolves its compatibility views (sysobjects, syscomments: procedure source...) without `sys.`.
+SYSTEM_TABLES = {
+    "postgres": re.compile(r"^pg_", re.I),
+    "tsql": re.compile(
+        r"^sys(objects|columns|comments|users|logins|databases|processes|indexes|indexkeys|depends|types"
+        r"|filegroups|files|foreignkeys|fulltextcatalogs|members|messages|permissions|protects|references"
+        r"|configures|curconfigs|lockinfo|oledbusers|remotelogins|servers|cacheobjects|charsets|constraints"
+        r"|altfiles|devices|language|languages|perfinfo|login|xlogins|xusers|sql_logins|lock)$", re.I),
+}
+# SQL Server table hints that don't take locks; any other (UPDLOCK, XLOCK, TABLOCKX, HOLDLOCK...) is refused
+READ_HINTS = {"NOLOCK", "READUNCOMMITTED", "NOWAIT", "READPAST"}
 WRITES = (exp.Insert, exp.Update, exp.Delete, exp.Merge, exp.Create, exp.Drop, exp.Alter, exp.TruncateTable,
           exp.Into, exp.Command, exp.Execute, exp.Set, exp.Use, exp.Transaction, exp.Commit, exp.Rollback, exp.Grant,
           exp.Copy, exp.Lock)
@@ -70,6 +84,8 @@ def _check_tables(tree: exp.Expression, schemas: set[str], database: str | None,
             continue
         if name.startswith("#") or table.this.args.get("temporary") or table.this.args.get("global_"):
             raise Refused("No se usan tablas temporales.")
+        if SYSTEM_TABLES[dialect].match(name):
+            raise Refused(f"No se consultan las tablas del sistema ({name}).")
         if table.catalog and (database is None or table.catalog.lower() != database.lower()):
             raise Refused("Solo se consulta la base de datos de esta conexión (sin otras bases ni servidores "
                           "vinculados).")
@@ -130,6 +146,12 @@ def check(sql: str, schemas, database: str | None = None, max_rows: int | None =
         if isinstance(node, WRITES):
             raise Refused("La consulta solo puede leer: sin INTO, EXEC, COPY, bloqueos ni cambios de datos o de "
                           "estructura.")
+        if isinstance(node, exp.WithTableHint):
+            hints = {h.sql(dialect).upper() for h in node.expressions}
+            if hints - READ_HINTS:
+                raise Refused("Solo se permiten las sugerencias de tabla que no bloquean (NOLOCK, READUNCOMMITTED).")
+        if isinstance(node, exp.QueryOption):
+            raise Refused("No se permiten opciones de consulta (OPTION ...).")
         _check_function(node, allowed, dialect)
         _check_parameter(node, names, dialect)
     tables = _check_tables(tree, allowed, database, dialect)

@@ -17,6 +17,8 @@ provider key; the output must match output_schema.
 """
 import asyncio
 import functools
+import hashlib
+import json
 import logging
 import os
 from datetime import datetime, timedelta
@@ -95,11 +97,13 @@ def get_version(version_id, with_files: bool = False) -> dict | None:
 
 @functools.lru_cache(maxsize=64)
 def _files(version_id: str) -> tuple:
-    """(manifest, files) of a version: they never change, so they are cached."""
+    """(capability_id, status, sha256 ok, manifest, files) of a version: they never change once approved, so
+    they are cached (only approved versions are, see _active)."""
     row = get_version(version_id, with_files=True)
     if row is None:
         raise CapabilityError("not_available", f"code tool version {version_id} not found")
-    return row["manifest"], row["files"]
+    digest = hashlib.sha256(json.dumps(row["files"], sort_keys=True).encode()).hexdigest()
+    return str(row["capability_id"]), row["status"], digest == row["sha256"], row["manifest"], row["files"]
 
 
 def _update_version(version_id, changes: dict) -> dict:
@@ -342,7 +346,14 @@ def _active(capability: Capability) -> tuple[str, dict, dict]:
     version_id = (capability.config or {}).get("active_version_id")
     if not version_id:
         raise CapabilityError("not_available", f"{capability.key} has no approved version")
-    manifest, files = _files(str(version_id))
+    capability_id, status, intact, manifest, files = _files(str(version_id))
+    # The config only ever points at an approved version of this tool (approve, rollback); checked again here
+    # so that nothing else (a database edit) can run unapproved or changed code (WP16)
+    if status != "approved" or capability_id != str(capability.id) or not intact:
+        _files.cache_clear()
+        log.error("Code tool %s: active version %s is not an approved, unchanged version of this tool",
+                  capability.key, version_id)
+        raise CapabilityError("not_available", f"{capability.key}: active version not approved or changed")
     return str(version_id), manifest, files
 
 
