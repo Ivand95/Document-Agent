@@ -56,25 +56,34 @@ export const testSummary = (report: VersionReport): { passed: number; total: num
 
 const OTHER_ADMIN = "Otro administrador de herramientas debe revisar esta versión.";
 
+export const RISKY_NEEDS_SUPER_ADMIN =
+  "Esta versión usa importaciones o llamadas de riesgo: solo un super admin puede aprobarla.";
+
 export interface ReviewAccess {
   /** Why this admin can't approve or reject the version, or null */
   blocked: string | null;
   /** A super admin reviewing their own upload: only where the backend allows self-approval (testing
    * environments, ALLOW_SUPER_ADMIN_SELF_APPROVAL). The UI can't know: the backend answers 403 otherwise. */
   self: boolean;
+  /** Why this admin can't approve it (rejecting is still allowed), or null */
+  approveBlocked: string | null;
 }
 
 /** Two people review a version (the backend and the database enforce it too), except a super admin's
- * self-review in testing environments. */
+ * self-review in testing environments. A version with risky imports needs a super admin to approve. */
 export const canReview = (
-  version: Pick<CodeToolVersion, "uploaded_by_user">,
+  version: Pick<CodeToolVersion, "uploaded_by_user" | "report">,
   userId: string,
   superAdmin: boolean,
 ): ReviewAccess => {
-  if (!version.uploaded_by_user) return { blocked: OTHER_ADMIN, self: false };
-  if (version.uploaded_by_user !== userId) return { blocked: null, self: false };
-  return superAdmin ? { blocked: null, self: true } : { blocked: OTHER_ADMIN, self: false };
+  const approveBlocked = version.report.super_admin_required && !superAdmin ? RISKY_NEEDS_SUPER_ADMIN : null;
+  if (!version.uploaded_by_user) return { blocked: OTHER_ADMIN, self: false, approveBlocked };
+  if (version.uploaded_by_user !== userId) return { blocked: null, self: false, approveBlocked };
+  return superAdmin ? { blocked: null, self: true, approveBlocked } : { blocked: OTHER_ADMIN, self: false, approveBlocked };
 };
+
+export const retryLabel = (attempts: number) =>
+  attempts === 1 ? "1 reintento automático" : `${attempts} reintentos automáticos`;
 
 export interface VersionActions {
   retest: boolean;

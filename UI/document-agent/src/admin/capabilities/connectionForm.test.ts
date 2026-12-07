@@ -35,3 +35,30 @@ describe("addScopes", () => {
     expect(addScopes(many, "extra")).toHaveLength(50);
   });
 });
+
+describe("sql secret", () => {
+  it("proposes username and password", () => {
+    expect(initialSecretRows("dsn", "sql").map((r) => r.key)).toEqual(["username", "password"]);
+    expect(initialSecretRows("dsn").map((r) => r.key)).toEqual(["dsn", "password"]);
+  });
+
+  it("needs username and password", () => {
+    const missing = "La base de datos necesita usuario (username) y contraseña (password).";
+    expect(secretPayload("dsn", [{ key: "username", value: "" }, { key: "password", value: "p" }], "sql")).toEqual({
+      ok: false,
+      error: missing,
+    });
+    expect(secretPayload("dsn", [{ key: "username", value: "u" }, { key: "password", value: "" }], "sql")).toEqual({
+      ok: false,
+      error: missing,
+    });
+    expect(secretPayload("dsn", [{ key: "username", value: "u" }, { key: "password", value: "p" }], "sql")).toEqual({
+      ok: true,
+      secret: { username: "u", password: "p" },
+    });
+    expect(secretPayload("dsn", [{ key: "user", value: "u" }, { key: "password", value: "p" }], "sql")).toEqual({
+      ok: true,
+      secret: { user: "u", password: "p" },
+    });
+  });
+});

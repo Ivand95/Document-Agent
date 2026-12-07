@@ -37,6 +37,8 @@ export interface LlmModel {
   available: boolean;
   supports_tools: boolean;
   supports_json_schema: boolean;
+  /** Reads images (chat attachments) */
+  supports_vision: boolean;
   context_length: number | null;
   max_data_class: DataClass;
   routing: Routing;
@@ -58,6 +60,7 @@ export interface ModelCreate {
   price_out: number | null;
   supports_tools: boolean;
   supports_json_schema: boolean;
+  supports_vision: boolean;
   context_length: number | null;
 }
 
@@ -65,7 +68,7 @@ export interface ModelCreate {
 export type ModelPatch = Partial<
   Pick<
     LlmModel,
-    "enabled" | "max_data_class" | "routing" | "name" | "price_in" | "price_out" | "supports_tools" | "supports_json_schema"
+    "enabled" | "max_data_class" | "routing" | "name" | "price_in" | "price_out" | "supports_tools" | "supports_json_schema" | "supports_vision"
   >
 >;
 
@@ -85,7 +88,7 @@ export type UsageRow = { [K in UsageGroup]?: string | null } & {
   cost_usd: number;
   /** Calls without a known price: not in cost_usd */
   unpriced_calls: number;
-  /** Only with group_by=user_id, once the backend sends them */
+  /** Only with group_by=user_id; both null when the user no longer exists */
   name?: string | null;
   email?: string | null;
 };

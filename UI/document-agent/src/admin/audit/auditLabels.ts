@@ -58,6 +58,11 @@ export const ACTION_LABELS: Record<string, string> = {
   "skill.upload": "Versión de skill subida",
   "skill.activate": "Versión de skill activada",
   "skill.rollback": "Skill restaurado a una versión anterior",
+  "agent_model.default_set": "Modelo por defecto de agente establecido",
+  "agent_model.default_delete": "Modelo por defecto de agente eliminado",
+  "agent_prompt.create": "Versión de prompt de agente creada",
+  "agent_prompt.activate": "Versión de prompt de agente activada",
+  "agent_prompt.try": "Versión de prompt de agente probada",
   "skill.load": "Skill cargado por el agente",
   "report.download": "Descarga de informe",
 };
@@ -73,6 +78,7 @@ export type CategoryId =
   | "capabilities"
   | "models"
   | "prompt_tools"
+  | "agent_prompts"
   | "code_tools"
   | "skills"
   | "reports";
@@ -84,8 +90,9 @@ export const CATEGORIES: { id: CategoryId; label: string; prefixes: string[] }[]
   { id: "access", label: "Accesos denegados", prefixes: ["access."] },
   { id: "ingestion", label: "Ingesta", prefixes: ["ingestion."] },
   { id: "capabilities", label: "Capacidades", prefixes: ["capability.", "operation.", "connection."] },
-  { id: "models", label: "Modelos", prefixes: ["model.", "provider."] },
+  { id: "models", label: "Modelos", prefixes: ["model.", "provider.", "agent_model."] },
   { id: "prompt_tools", label: "Herramientas de prompt", prefixes: ["prompt_tool."] },
+  { id: "agent_prompts", label: "Prompts de agentes", prefixes: ["agent_prompt."] },
   { id: "code_tools", label: "Herramientas de código", prefixes: ["code_tool."] },
   { id: "skills", label: "Skills", prefixes: ["skill."] },
   { id: "reports", label: "Informes", prefixes: ["report."] },
@@ -108,10 +115,17 @@ export const outcomeTone = (outcome: string): BadgeTone =>
 export const isHighlighted = (entry: Pick<AuditEntry, "action" | "outcome">) =>
   entry.outcome !== "ok" || entry.action === "access.denied";
 
-export const actorLabel = (entry: Pick<AuditEntry, "actor" | "user_id">) => entry.actor ?? entry.user_id ?? "Sistema";
+/** The API's own jobs (code tool retests) record actor "system" without a user */
+export const actorLabel = (entry: Pick<AuditEntry, "actor" | "user_id"> & { details?: AuditEntry["details"] }) => {
+  if (entry.actor === "system" && !entry.user_id) {
+    return entry.details?.automatic === true ? "Sistema (reintento automático)" : "Sistema";
+  }
+  return entry.actor ?? entry.user_id ?? "Sistema";
+};
 
 const RESOURCE_TYPE_LABELS: Record<string, string> = {
   user: "Usuario",
+  agent: "Agente",
   role: "Rol",
   capability: "Capacidad",
   connection: "Conexión",
@@ -129,6 +143,7 @@ const RESOURCE_ROUTES: Record<string, { area: AdminArea; path: (id: string) => s
   capability: { area: "capabilities", path: (key) => `/admin/capabilities/${encodeURIComponent(key)}` },
   model: { area: "models", path: (ref) => `/admin/models/${encodeURIComponent(ref)}` },
   provider: { area: "models", path: () => "/admin/models/providers" },
+  agent: { area: "agent_prompts", path: (key) => `/admin/agent-prompts/${encodeURIComponent(key)}` },
   user: { area: "users", path: (id) => `/admin/users/${encodeURIComponent(id)}` },
   role: { area: "rbac", path: (id) => `/admin/rbac/roles/${encodeURIComponent(id)}` },
 };

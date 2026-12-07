@@ -17,7 +17,7 @@ import { DataTable, type Column } from "../components/DataTable";
 import { RelativeTime } from "../components/RelativeTime";
 import { StatusBadge } from "../components/StatusBadge";
 import { formatDateTime } from "../format";
-import { AUTH_TYPE_LABELS, CONNECTION_STATUS } from "./capabilityLabels";
+import { AUTH_TYPE_LABELS, CONNECTION_STATUS, sqlConnectionWarning } from "./capabilityLabels";
 import { ConnectionDialog } from "./ConnectionDialog";
 import { OAuthDialog } from "./OAuthDialog";
 import { SecretDialog } from "./SecretDialog";
@@ -178,6 +178,11 @@ export const ConnectionsTab = ({ capability, secretsConfigured, onChange, onRelo
         </Button>
       </div>
       <p className="admin-muted">Credenciales y destino con los que la capacidad llama al servicio externo.</p>
+      {capability.kind === "sql" && (
+        <p className={sqlConnectionWarning(connections) ? "admin-msg admin-msg--warn" : "admin-field-hint"} role="status">
+          La base de datos necesita una (y solo una) conexión activa.
+        </p>
+      )}
       {secretsConfigured === false && (
         <p className="admin-msg admin-msg--warn">Falta CAPABILITY_SECRET_KEY: no se pueden guardar secretos.</p>
       )}
@@ -245,6 +250,7 @@ export const ConnectionsTab = ({ capability, secretsConfigured, onChange, onRelo
       {dialog?.kind === "edit" && (
         <ConnectionDialog
           capabilityId={capability.id}
+          capabilityKind={capability.kind}
           connection={dialog.connection}
           onCancel={() => setDialog(null)}
           onSaved={(saved) => {
@@ -255,6 +261,7 @@ export const ConnectionsTab = ({ capability, secretsConfigured, onChange, onRelo
       )}
       {dialog?.kind === "secret" && (
         <SecretDialog
+          capabilityKind={capability.kind}
           connection={dialog.connection}
           onCancel={() => setDialog(null)}
           onSaved={(saved) => {

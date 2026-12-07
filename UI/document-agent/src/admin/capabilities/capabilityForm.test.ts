@@ -9,6 +9,7 @@ import {
   rawHost,
   validateForm,
 } from "./capabilityForm";
+import { emptySqlForm } from "./sqlForm";
 
 const capability = (over: Partial<Capability>): Capability => ({
   id: "c1",
@@ -185,5 +186,39 @@ describe("guard", () => {
 
   it("maps a backend error about the guard to its field", () => {
     expect(configErrorField("config: guard: String should match pattern")).toBe("guard");
+  });
+});
+
+describe("sql capabilities", () => {
+  it("starts an empty sql form", () => {
+    const form = emptyForm("sql");
+    expect(form.kind).toBe("sql");
+    expect(form.sql).toEqual(emptySqlForm());
+  });
+
+  it("every empty form carries an sql sub-form", () => {
+    expect(emptyForm("mcp").sql).toEqual(emptySqlForm());
+  });
+
+  it("reads an sql capability", () => {
+    const form = formFromCapability(
+      capability({ kind: "sql", config: { dialect: "postgres", host: "pg", database: "app", schemas: ["public"] } }),
+    );
+    expect(form.kind).toBe("sql");
+    expect(form.sql.dialect).toBe("postgres");
+    expect(form.sql.schemas).toBe("public");
+  });
+
+  it("does not check the generic timeout for sql", () => {
+    const form = { ...emptyForm("sql"), key: "erp", name: "ERP", timeout: "" };
+    expect(validateForm(form, { creating: true })).toEqual({});
+  });
+
+  it("sends the sql config, dropping other keys", () => {
+    const form = { ...emptyForm("sql"), sql: { ...emptySqlForm(), host: "h", database: "d", schemas: "dbo" } };
+    const config = formConfig(form, { rate_per_minute: 5 });
+    expect(config.host).toBe("h");
+    expect(config.schemas).toEqual(["dbo"]);
+    expect(config).not.toHaveProperty("rate_per_minute");
   });
 });

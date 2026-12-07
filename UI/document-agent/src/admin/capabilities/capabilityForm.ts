@@ -1,6 +1,7 @@
+import { emptySqlForm, sqlConfig, sqlFormFromConfig, type SqlForm } from "./sqlForm";
 import type { Capability, DataClass, Risk } from "../../utils/api/capabilities";
 
-export type FormKind = "mcp" | "cli" | "other";
+export type FormKind = "mcp" | "cli" | "sql" | "other";
 export type Transport = "streamable_http" | "stdio";
 
 /** The register / General form. Numbers stay as typed text until validated. */
@@ -20,6 +21,8 @@ export interface CapabilityForm {
   timeout: string;
   /** Read-only guard of an MCP (app/capabilities/guards.py); "" = none */
   guard: string;
+  /** The database fields (kind sql only; empty otherwise) */
+  sql: SqlForm;
 }
 
 export type FormErrors = Partial<Record<keyof CapabilityForm, string>>;
@@ -29,7 +32,7 @@ const PLAIN_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/; // app/capabilities/
 const GUARD = /^[a-z][a-z0-9_]{1,40}$/; // app/capabilities/configs.py MCPConfig.guard
 const MAX_ARGS = 20;
 
-export const emptyForm = (kind: "mcp" | "cli"): CapabilityForm => ({
+export const emptyForm = (kind: "mcp" | "cli" | "sql"): CapabilityForm => ({
   key: "",
   kind,
   name: "",
@@ -43,6 +46,7 @@ export const emptyForm = (kind: "mcp" | "cli"): CapabilityForm => ({
   executable: "",
   timeout: "30",
   guard: "",
+  sql: emptySqlForm(),
 });
 
 const text = (value: unknown) => (typeof value === "string" ? value : "");
@@ -52,7 +56,7 @@ const argText = (args: string[]) => args.join("\n") + (args.length && args[args.
 
 export const formFromCapability = (capability: Capability): CapabilityForm => {
   const config = capability.config ?? {};
-  const kind: FormKind = capability.kind === "mcp" || capability.kind === "cli" ? capability.kind : "other";
+  const kind: FormKind = capability.kind === "mcp" || capability.kind === "cli" || capability.kind === "sql" ? capability.kind : "other";
   return {
     key: capability.key,
     kind,
@@ -67,6 +71,7 @@ export const formFromCapability = (capability: Capability): CapabilityForm => {
     executable: text(config.executable),
     timeout: typeof config.timeout_seconds === "number" ? String(config.timeout_seconds) : "30",
     guard: text(config.guard),
+    sql: capability.kind === "sql" ? sqlFormFromConfig(config) : emptySqlForm(),
   };
 };
 
@@ -201,6 +206,7 @@ export const formConfig = (form: CapabilityForm, base: Record<string, unknown> =
   const kept = Object.fromEntries(Object.entries(base).filter(([key]) => !FORM_KEYS.includes(key)));
   const timeout_seconds = Number(form.timeout);
   if (form.kind === "cli") return { ...kept, executable: form.executable.trim(), timeout_seconds };
+  if (form.kind === "sql") return sqlConfig(form.sql);
   if (form.kind !== "mcp") return { ...base };
   const guard = form.guard ? { guard: form.guard } : {};
   return form.transport === "streamable_http"

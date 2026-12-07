@@ -1,6 +1,12 @@
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
 import { useId, useState } from "react";
-import { createConnection, updateConnection, type AuthType, type Connection } from "../../utils/api/capabilities";
+import {
+  createConnection,
+  updateConnection,
+  type AuthType,
+  type CapabilityKind,
+  type Connection,
+} from "../../utils/api/capabilities";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useAdmin } from "../adminContext";
 import { adminContainer } from "../components/adminContainer";
@@ -10,6 +16,7 @@ import { ScopesField } from "./ScopesField";
 
 interface ConnectionDialogProps {
   capabilityId: string;
+  capabilityKind: CapabilityKind;
   /** null: new connection */
   connection: Connection | null;
   onCancel: () => void;
@@ -17,13 +24,13 @@ interface ConnectionDialogProps {
 }
 
 /** Mounted only while open. The secret is set afterwards, from the row's menu. */
-export const ConnectionDialog = ({ capabilityId, connection, onCancel, onSaved }: ConnectionDialogProps) => {
+export const ConnectionDialog = ({ capabilityId, capabilityKind, connection, onCancel, onSaved }: ConnectionDialogProps) => {
   const { token } = useAdmin();
   const titleId = useId();
   const nameId = useId();
   const authId = useId();
   const [name, setName] = useState(connection?.name ?? "");
-  const [authType, setAuthType] = useState<AuthType>(connection?.auth_type ?? "token");
+  const [authType, setAuthType] = useState<AuthType>(connection?.auth_type ?? (capabilityKind === "sql" ? "dsn" : "token"));
   const [configText, setConfigText] = useState(() =>
     connection && Object.keys(connection.config).length ? JSON.stringify(connection.config, null, 2) : "",
   );
@@ -96,6 +103,8 @@ export const ConnectionDialog = ({ capabilityId, connection, onCancel, onSaved }
           <label htmlFor={authId}>Autenticación</label>
           {connection ? (
             <span id={authId}>{AUTH_TYPE_LABELS[connection.auth_type]}</span>
+          ) : capabilityKind === "sql" ? (
+            <span id={authId}>Usuario y contraseña</span>
           ) : (
             <select
               id={authId}

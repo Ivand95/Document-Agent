@@ -1,5 +1,6 @@
 import type {
   AuthType,
+  CapabilityGuard,
   CapabilityKind,
   ConnectionStatus,
   DataClass,
@@ -17,6 +18,7 @@ export const KIND_LABELS: Record<CapabilityKind, string> = {
   mcp: "MCP",
   prompt_tool: "Herramienta de prompt",
   code_tool: "Herramienta de código",
+  sql: "Base de datos",
 };
 
 export type KindFilter = CapabilityKind | "all";
@@ -26,6 +28,7 @@ export const KIND_FILTERS: { id: KindFilter; label: string }[] = [
   { id: "all", label: "Todas" },
   { id: "mcp", label: "MCP" },
   { id: "cli", label: "CLI" },
+  { id: "sql", label: "Bases de datos" },
   { id: "tool", label: "Nativas" },
   { id: "prompt_tool", label: "Herramientas de prompt" },
   { id: "skill", label: "Skills" },
@@ -134,8 +137,46 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isUuid = (value: string) => UUID.test(value);
 
-/** app/capabilities/guards.py BUILTIN. Fija hasta que el backend la exponga. */
-export const GUARD_OPTIONS: { id: string; label: string }[] = [
-  { id: "meta_ads", label: "Meta Ads" },
-  { id: "gohighlevel", label: "GoHighLevel" },
-];
+export interface GuardOption {
+  id: string;
+  label: string;
+  disabled: boolean;
+}
+
+/** The guard select's options (besides «Ninguno»). guards null: the list failed to load. A guard that
+ * didn't load is disabled (naming it refuses every call) unless it is the saved one. */
+export const guardOptions = (
+  guards: readonly CapabilityGuard[] | null,
+  saved: string | undefined,
+  chosen: string,
+): GuardOption[] => {
+  const list = guards ?? [];
+  const options: GuardOption[] = list.map((guard) => ({
+    id: guard.id,
+    label: `${guard.label} (${guard.id})${guard.loaded ? "" : " (no disponible)"}`,
+    disabled: !guard.loaded && guard.id !== saved,
+  }));
+  for (const id of new Set([saved, chosen])) {
+    if (id && !list.some((guard) => guard.id === id)) {
+      options.push({ id, label: guards === null ? id : `${id} (no reconocido)`, disabled: false });
+    }
+  }
+  return options;
+};
+
+export const GUARD_LOCKED = "Solo un super admin puede cambiar o quitar el guard.";
+
+/** Changing or removing a saved guard is super_admin-only (the backend refuses it too) */
+export const guardLocked = (saved: string | undefined, superAdmin: boolean): string | null =>
+  saved && !superAdmin ? GUARD_LOCKED : null;
+
+export const guardHint = (guards: readonly CapabilityGuard[] | null, chosen: string): string => {
+  if (!chosen) return "Sin guard, las herramientas nuevas llegan sin marcar como lectura.";
+  return guards?.find((guard) => guard.id === chosen)?.classifies_tools
+    ? "Comprueba los argumentos de cada llamada y deja que el descubrimiento marque como lectura las herramientas que reconoce."
+    : "Comprueba los argumentos de cada llamada. No marca herramientas como lectura al descubrirlas.";
+};
+
+/** A database needs exactly one connection that isn't disabled (app/capabilities/sql/service.py) */
+export const sqlConnectionWarning = (connections: readonly { status: ConnectionStatus }[]): boolean =>
+  connections.filter((c) => c.status !== "disabled").length !== 1;

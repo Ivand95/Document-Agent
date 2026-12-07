@@ -39,8 +39,8 @@ describe("models api", () => {
     [
       "createModel",
       "post",
-      () => createModel("tok", { provider: "openai", model_id: "x", name: "X", price_in: null, price_out: null, supports_tools: true, supports_json_schema: true, context_length: null }),
-      ["/admin/models", { provider: "openai", model_id: "x", name: "X", price_in: null, price_out: null, supports_tools: true, supports_json_schema: true, context_length: null }, auth],
+      () => createModel("tok", { provider: "openai", model_id: "x", name: "X", price_in: null, price_out: null, supports_tools: true, supports_json_schema: true, supports_vision: true, context_length: null }),
+      ["/admin/models", { provider: "openai", model_id: "x", name: "X", price_in: null, price_out: null, supports_tools: true, supports_json_schema: true, supports_vision: true, context_length: null }, auth],
     ],
     ["updateModel", "patch", () => updateModel("tok", "m1", { enabled: true }), ["/admin/models/m1", { enabled: true }, auth]],
     ["deleteModel", "delete", () => deleteModel("tok", "m1"), ["/admin/models/m1", auth]],

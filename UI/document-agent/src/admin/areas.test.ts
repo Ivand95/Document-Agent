@@ -6,6 +6,15 @@ const ALL: ReadonlySet<AdminArea> = new Set<AdminArea>([
 ]);
 
 describe("visibleAreas", () => {
+  it("shows the Prompts de agentes area in this build, after Skills", () => {
+    expect(IMPLEMENTED.has("agent_prompts")).toBe(true);
+    expect(visibleAreas(["models", "agent_prompts", "skills"]).map((a) => a.path)).toEqual([
+      "skills",
+      "agent-prompts",
+      "models",
+    ]);
+  });
+
   it("shows the Herramientas de prompt area in this build", () => {
     expect(IMPLEMENTED.has("prompt_tools")).toBe(true);
     expect(visibleAreas(["prompt_tools"]).map((a) => a.path)).toEqual(["prompt-tools"]);

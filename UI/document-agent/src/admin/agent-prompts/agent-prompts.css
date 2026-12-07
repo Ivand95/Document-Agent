@@ -1,0 +1,88 @@
+/* src/admin/agent-prompts/agent-prompts.css */
+.admin-ap-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius-sm, 6px);
+  background: var(--chat-surface);
+  padding: 12px;
+  margin: 0 0 16px;
+  max-height: 480px;
+  overflow: auto;
+}
+
+.admin-ap-line {
+  display: block;
+}
+
+.admin-ap-line--added {
+  background: rgba(46, 125, 50, 0.14);
+}
+
+.admin-ap-line--removed {
+  background: rgba(198, 40, 40, 0.14);
+  text-decoration: line-through;
+}
+
+.admin-ap-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+  display: grid;
+  gap: 8px;
+}
+
+.admin-ap-list p {
+  white-space: pre-wrap;
+  margin: 4px 0 0;
+}
+
+.admin-ap-row {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) 1fr auto;
+  gap: 8px;
+  align-items: start;
+  margin-bottom: 10px;
+}
+
+.admin-ap-row--starter {
+  grid-template-columns: 1fr minmax(200px, 1fr) auto;
+}
+
+.admin-ap-row > .admin-msg {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+.admin-ap-row-actions {
+  display: flex;
+  gap: 4px;
+}
+
+.admin-ap-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.admin-ap-notes {
+  display: inline-block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.admin-ap-instructions {
+  min-height: 280px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8125rem;
+}
+
+.admin-ap-answer {
+  margin-top: 16px;
+  line-height: 1.5;
+}

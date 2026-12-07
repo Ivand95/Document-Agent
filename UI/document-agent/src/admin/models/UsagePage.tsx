@@ -52,14 +52,24 @@ export const UsagePage = () => {
     }
     if (search.groupBy === "user_id") {
       const name = row.name || row.email;
-      return name ? (
-        <div className="admin-model-name">
-          <span>{name}</span>
-          {row.name && row.email && <code>{row.email}</code>}
-        </div>
-      ) : (
-        <code title={value}>{shortId(value)}</code>
-      );
+      if (name) {
+        return (
+          <div className="admin-model-name">
+            <span>{name}</span>
+            {row.name && row.email && <code>{row.email}</code>}
+          </div>
+        );
+      }
+      // The backend sends both null when the user no longer exists
+      if (row.name === null && row.email === null) {
+        return (
+          <div className="admin-model-name" title={value}>
+            <span className="admin-muted">Usuario eliminado</span>
+            <code>{shortId(value)}</code>
+          </div>
+        );
+      }
+      return <code title={value}>{shortId(value)}</code>;
     }
     if (search.groupBy === "provider") return providerLabel(value);
     return <code>{value}</code>;

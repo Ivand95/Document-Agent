@@ -11,7 +11,7 @@ export const ModelsLayout = () => {
   const context = useAdmin();
   const { pathname } = useLocation();
   // Models is also active on /admin/models/:id
-  const modelsActive = !/^\/admin\/models\/(providers|usage)\/?$/.test(pathname);
+  const modelsActive = !/^\/admin\/models\/(providers|usage|agents)\/?$/.test(pathname);
   return (
     <>
       <nav className="admin-subnav" aria-label="Modelos">
@@ -20,6 +20,7 @@ export const ModelsLayout = () => {
         </NavLink>
         <NavLink to="/admin/models/providers">Proveedores</NavLink>
         <NavLink to="/admin/models/usage">Uso mensual</NavLink>
+        <NavLink to="/admin/models/agents">Por agente</NavLink>
       </nav>
       <Suspense
         fallback={

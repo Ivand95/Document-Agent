@@ -160,13 +160,23 @@ export const ModelGeneralTab = ({ model, onSaved }: ModelGeneralTabProps) => {
               />
               <label htmlFor={`${base}-json`}>Admite salida JSON con esquema</label>
             </div>
+            <div className="admin-check">
+              <input
+                id={`${base}-vision`}
+                type="checkbox"
+                checked={form.supportsVision}
+                disabled={busy}
+                onChange={(e) => change({ supportsVision: e.target.checked })}
+              />
+              <label htmlFor={`${base}-vision`}>Admite imágenes (visión)</label>
+            </div>
             <p className="admin-model-readonly">Contexto: {formatContext(model.context_length)} tokens</p>
           </>
         ) : (
           <>
             <p className="admin-model-readonly">
               $ in / out (1M): {formatPricePair(model.price_in, model.price_out)} · Tools:{" "}
-              {model.supports_tools ? "sí" : "no"} · JSON: {model.supports_json_schema ? "sí" : "no"} · Contexto:{" "}
+              {model.supports_tools ? "sí" : "no"} · JSON: {model.supports_json_schema ? "sí" : "no"} · Visión: {model.supports_vision ? "sí" : "no"} · Contexto:{" "}
               {formatContext(model.context_length)}
             </p>
             <p className="admin-field-hint">
