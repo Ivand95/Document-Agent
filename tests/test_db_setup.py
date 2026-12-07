@@ -24,6 +24,15 @@ class GrantsTest(unittest.TestCase):
     def test_pending_table_is_granted(self):
         self.assertIn("ingestion_pending", db_setup.APP_TABLES)
 
+    def test_every_migration_table_is_granted(self):
+        """A table created by a migration but missing from APP_TABLES gives 'permission denied' to the API."""
+        import re
+
+        created = set()
+        for path in db_setup.migration_files():
+            created |= set(re.findall(r"create table (?:if not exists )?@@schema@@\.(\w+)", path.read_text(), re.I))
+        self.assertEqual(sorted(created - set(db_setup.APP_TABLES)), [])
+
     def test_batch_functions_are_in_the_grant_list(self):
         import inspect
 
