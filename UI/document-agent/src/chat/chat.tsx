@@ -43,6 +43,8 @@ import {
 import { DropOverlay } from "./DropOverlay";
 import { filesBadgeCount, filesModeFor } from "./filesPanelRules";
 import { MessageList } from "./MessageList";
+import { ModelSelector } from "./ModelSelector";
+import { sectionsFor } from "./modelChoice";
 import { PendingFilesNote } from "./PendingFilesNote";
 import { progressSteps } from "./reportRules";
 import { ReportsPanel } from "./ReportsPanel";
@@ -54,6 +56,7 @@ import { useFilesPanel } from "./useFilesPanel";
 import { blockFileDrops, useFileDrop } from "./useFileDrop";
 import { skillPrompt } from "./skillPrompt";
 import { useMySkills } from "./useMySkills";
+import { useMyModels } from "./useMyModels";
 import { useStarterPrompts } from "./useStarterPrompts";
 import { welcomeSuggestions } from "./starterPrompts";
 import { useReports } from "./useReports";
@@ -143,6 +146,8 @@ export const Chat = (props: {
   const reports = useReports(token, features.reports);
   const mySkills = useMySkills(token, features.skills);
   const starters = useStarterPrompts(token);
+  const assistant = target.agent === "assistant";
+  const myModels = useMyModels(token, assistant);
   // Bumped after a skill fills the text box: the composer takes the focus
   const [focusSignal, setFocusSignal] = useState<number | undefined>(undefined);
 
@@ -560,6 +565,20 @@ export const Chat = (props: {
             uploading={attachments.uploading}
             focusSignal={focusSignal}
             attach={attach}
+            modelSelector={
+              assistant && (myModels.error || sectionsFor(myModels.view).length > 0) ? (
+                <ModelSelector
+                  view={myModels.view}
+                  error={myModels.error}
+                  saving={myModels.saving}
+                  saveError={myModels.saveError}
+                  disabled={socket.thinking}
+                  onChoose={myModels.choose}
+                  onClear={myModels.clear}
+                  onRetry={myModels.reload}
+                />
+              ) : undefined
+            }
             note={
               canAttach ? (
                 <PendingFilesNote
