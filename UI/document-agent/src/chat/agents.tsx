@@ -1,34 +1,31 @@
 // src/chat/agents.tsx
-import Assessment from "@mui/icons-material/Assessment";
-import Description from "@mui/icons-material/Description";
+import AutoAwesome from "@mui/icons-material/AutoAwesome";
 import GraphicEq from "@mui/icons-material/GraphicEq";
-import {
-  audioAgentWebSocket,
-  documentAgentWebSocket,
-  reportsAgentWebSocket,
-} from "../utils/axios";
+import { assistantWebSocket, audioAgentWebSocket } from "../utils/axios";
 import type { AgentDef, AgentId, ApiAgentId } from "./chatTypes";
 
 export const API_AGENT_IDS: Record<AgentId, ApiAgentId> = {
-  document: "documents",
+  assistant: "assistant",
   audio: "audio",
-  reports: "reports",
 };
 
 export const AGENTS: AgentDef[] = [
   {
-    id: "document",
-    name: "Document Agent",
-    title: "Document Agent",
-    subtitle: "Asistente inteligente de documentación",
-    description: "Consulta y analiza tus documentos",
+    id: "assistant",
+    name: "Asistente",
+    title: "Asistente",
+    subtitle: "Documentos e informes",
+    description: "Consulta tus documentos y prepara informes con tus herramientas",
     suggestions: [
       "Plan estratégico de la cooperativa",
       "Funciones del equipo de trabajo",
       "Valores de la cooperativa",
+      "Resumen de campañas de Meta Ads del último mes",
+      "Comparativa de contactos nuevos por semana",
+      "Informe mensual de resultados",
     ],
-    icon: <Description sx={{ fontSize: 14 }} />,
-    connect: documentAgentWebSocket,
+    icon: <AutoAwesome sx={{ fontSize: 14 }} />,
+    connect: assistantWebSocket,
   },
   {
     id: "audio",
@@ -43,19 +40,5 @@ export const AGENTS: AgentDef[] = [
     ],
     icon: <GraphicEq sx={{ fontSize: 14 }} />,
     connect: audioAgentWebSocket,
-  },
-  {
-    id: "reports",
-    name: "Informes",
-    title: "Informes",
-    subtitle: "Informes con los datos de tus herramientas",
-    description: "Prepara informes con datos de tus herramientas",
-    suggestions: [
-      "Resumen de campañas de Meta Ads del último mes",
-      "Comparativa de contactos nuevos por semana",
-      "Informe mensual de resultados",
-    ],
-    icon: <Assessment sx={{ fontSize: 14 }} />,
-    connect: reportsAgentWebSocket,
   },
 ];

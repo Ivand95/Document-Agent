@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filesBadgeCount, pendingSummary, readPanelPref, writePanelPref, PANEL_PREF_KEY } from "./filesPanelRules";
+import { filesBadgeCount, filesModeFor, pendingSummary, readPanelPref, writePanelPref, PANEL_PREF_KEY } from "./filesPanelRules";
 
 const p = (status: "uploading" | "ready" | "sent" | "error") => ({ status });
 
@@ -58,5 +58,14 @@ describe("panel preference", () => {
     expect(readPanelPref(broken)).toBe(true);
     expect(() => writePanelPref(broken, false)).not.toThrow();
     expect(readPanelPref(null)).toBe(true);
+  });
+});
+
+describe("filesModeFor", () => {
+  it("picks the panel's sections", () => {
+    expect(filesModeFor(true, true)).toBe("both");
+    expect(filesModeFor(true, false)).toBe("attachments");
+    expect(filesModeFor(false, true)).toBe("generated");
+    expect(filesModeFor(false, false)).toBeNull();
   });
 });

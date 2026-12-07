@@ -52,7 +52,21 @@ describe("parseFrame", () => {
       content,
       attachments: null,
       report: null,
+      mode: null,
+      models: [],
     });
+  });
+
+  it("reads mode and models", () => {
+    const event = parseFrame(
+      JSON.stringify({ type: "answer", conversation_id: "c1", content: "Hola", mode: "chat", models: ["openai:gpt-x", 3] }),
+    );
+    expect(event).toMatchObject({ kind: "answer", mode: "chat", models: ["openai:gpt-x"] });
+  });
+
+  it("defaults them on other agents", () => {
+    const event = parseFrame(JSON.stringify({ type: "answer", content: "Hola" }));
+    expect(event).toMatchObject({ kind: "answer", mode: null, models: [] });
   });
 
   it("wraps a plain-text answer", () => {

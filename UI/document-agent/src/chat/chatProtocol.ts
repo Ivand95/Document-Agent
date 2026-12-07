@@ -11,7 +11,7 @@ export interface HistoryEntry {
 
 export type ServerEvent =
   | { kind: "ready"; conversationId: string | null; history: HistoryEntry[]; warnings: string[]; attachments: Attachment[] }
-  | { kind: "answer"; conversationId: string | null; content: Message["content"]; attachments: Attachment[] | null; report: ReportExtras | null }
+  | { kind: "answer"; conversationId: string | null; content: Message["content"]; attachments: Attachment[] | null; report: ReportExtras | null; mode: string | null; models: string[] }
   | { kind: "error"; code: string | null; content: string; conversations: SavedConversation[] }
   | { kind: "progress"; stage: string; content: string }
   | { kind: "mcps"; mcps: McpToggle[] }
@@ -97,6 +97,8 @@ export const parseFrame = (raw: string): ServerEvent | null => {
         content: typeof frame.content === "string" ? textContent(frame.content) : (frame.content as Message["content"]),
         attachments: Array.isArray(frame.attachments) ? attachmentsOf(frame.attachments) : null,
         report: reportOf(frame),
+        mode: text(frame.mode),
+        models: strings(frame.models),
       };
     case "error":
       return {

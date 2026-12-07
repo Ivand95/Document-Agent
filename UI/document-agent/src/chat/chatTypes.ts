@@ -30,6 +30,8 @@ export interface Message {
   timestamp: Date | null;
   /** Reports agent answers only */
   report?: ReportExtras;
+  /** Assistant answers: the models that wrote it */
+  models?: string[];
 }
 
 export interface UserInfo {
@@ -39,10 +41,10 @@ export interface UserInfo {
   department: string;
 }
 
-export type AgentId = "document" | "audio" | "reports";
+export type AgentId = "assistant" | "audio";
 
 /** Agent ids as the API names them (/me/permissions, /chat/conversations) */
-export type ApiAgentId = "documents" | "audio" | "reports";
+export type ApiAgentId = "assistant" | "audio";
 
 export interface AgentDef {
   id: AgentId;

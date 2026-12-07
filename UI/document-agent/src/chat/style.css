@@ -1047,7 +1047,8 @@
   min-width: 0;
 }
 
-.msg-used-files {
+.msg-used-files,
+.msg-models {
   margin: 6px 0 0;
   font-size: 0.8125rem;
   color: var(--chat-text-muted);

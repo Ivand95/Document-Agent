@@ -173,6 +173,9 @@ export const MessageBubble = ({ msg }: { msg: Message }) => (
       {msg.role === "assistant" && usedFiles(msg.content).length > 0 && (
         <p className="msg-used-files">📎 Usó: {usedFiles(msg.content).map((f) => f.filename).join(", ")}</p>
       )}
+      {msg.role === "assistant" && msg.models && msg.models.length > 0 && (
+        <p className="msg-models">{msg.models.length === 1 ? "Modelo" : "Modelos"}: {msg.models.join(", ")}</p>
+      )}
       {msg.role === "assistant" && msg.report && <ReportDetails report={msg.report} />}
       {msg.role === "assistant" && <MessageReferences content={msg.content} />}
       {msg.timestamp && (

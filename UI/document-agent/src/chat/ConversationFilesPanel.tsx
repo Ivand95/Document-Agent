@@ -5,14 +5,15 @@ import { CircularProgress, IconButton, Tooltip } from "@mui/material";
 import type { ReactNode } from "react";
 import type { Attachment } from "../utils/api/attachments";
 import { fileWarnings, formatBytes } from "./attachmentRules";
+import type { FilesMode } from "./filesPanelRules";
 import type { PendingFile } from "./useAttachments";
 
 interface ConversationFilesPanelProps {
   id: string;
   /** The panel's heading («Archivos de la conversación» or «Tus informes») */
   title: string;
-  /** attachments: the documents agent's files; generated: the reports agent's */
-  mode: "attachments" | "generated";
+  /** attachments: the conversation's files; generated: the user's reports; both: the two */
+  mode: FilesMode;
   files: Attachment[];
   pending: PendingFile[];
   max: number;
@@ -22,7 +23,7 @@ interface ConversationFilesPanelProps {
   disabled: boolean;
   /** The user may attach (shows the how-to when empty) */
   canAttach: boolean;
-  /** generated mode: the reports list */
+  /** generated and both modes: the reports list */
   reportsContent?: ReactNode;
   onRemoveFile: (file: Attachment) => void;
   onRemovePending: (key: string) => void;
@@ -77,7 +78,7 @@ export const ConversationFilesPanel = ({
         </IconButton>
       </div>
 
-      {mode === "attachments" ? (
+      {mode !== "generated" && (
         <>
           <section className="chat-files-section">
             <h3>
@@ -165,8 +166,14 @@ export const ConversationFilesPanel = ({
             </section>
           )}
         </>
-      ) : (
-        reportsContent
+      )}
+
+      {mode === "generated" && reportsContent}
+      {mode === "both" && (
+        <section className="chat-files-section">
+          <h3>Tus informes</h3>
+          {reportsContent}
+        </section>
       )}
     </aside>
   );

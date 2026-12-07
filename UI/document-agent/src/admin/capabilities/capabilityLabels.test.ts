@@ -183,3 +183,24 @@ describe("sqlConnectionWarning", () => {
     expect(sqlConnectionWarning([c("ok"), c("unchecked")])).toBe(true);
   });
 });
+
+describe("editableOperationFields for sql", () => {
+  const base = { capability_id: "c", description: "", enabled: false, read_only: false, arg_schema: {}, limits: {} };
+  it("depends on the operation type", () => {
+    expect([...editableOperationFields("sql", { ...base, operation: "run_query" })].sort()).toEqual(["enabled", "limits"]);
+    expect([...editableOperationFields("sql", { ...base, operation: "query.a" })].sort()).toEqual([
+      "arg_schema",
+      "description",
+      "enabled",
+      "limits",
+    ]);
+    expect([...editableOperationFields("sql", { ...base, operation: "proc.dbo.a" })].sort()).toEqual([
+      "arg_schema",
+      "description",
+      "enabled",
+      "limits",
+      "read_only",
+    ]);
+    expect([...editableOperationFields("sql")].sort()).toEqual(["enabled", "limits"]);
+  });
+});
