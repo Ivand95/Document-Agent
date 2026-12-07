@@ -4,9 +4,11 @@ import type { AgentDef } from "./chatTypes";
 
 export const WelcomeScreen = ({
   agent,
+  suggestions,
   onSuggestion,
 }: {
   agent: AgentDef;
+  suggestions: string[];
   onSuggestion: (text: string) => void;
 }) => (
   <div className="chat-welcome">
@@ -15,17 +17,19 @@ export const WelcomeScreen = ({
     </div>
     <h2>¿En qué puedo ayudarte?</h2>
     <p>{agent.description}</p>
-    <div className="chat-welcome-suggestions">
-      {agent.suggestions.map((s) => (
-        <button
-          key={s}
-          type="button"
-          className="suggestion-chip"
-          onClick={() => onSuggestion(s)}
-        >
-          {s}
-        </button>
-      ))}
-    </div>
+    {suggestions.length > 0 && (
+      <div className="chat-welcome-suggestions">
+        {suggestions.map((s) => (
+          <button
+            key={s}
+            type="button"
+            className="suggestion-chip"
+            onClick={() => onSuggestion(s)}
+          >
+            {s}
+          </button>
+        ))}
+      </div>
+    )}
   </div>
 );

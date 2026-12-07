@@ -54,6 +54,8 @@ import { useFilesPanel } from "./useFilesPanel";
 import { blockFileDrops, useFileDrop } from "./useFileDrop";
 import { skillPrompt } from "./skillPrompt";
 import { useMySkills } from "./useMySkills";
+import { useStarterPrompts } from "./useStarterPrompts";
+import { welcomeSuggestions } from "./starterPrompts";
 import { useReports } from "./useReports";
 import { WelcomeScreen } from "./WelcomeScreen";
 import "./style.css";
@@ -140,6 +142,7 @@ export const Chat = (props: {
   // The assistant's reports: the user's saved reports (the files panel)
   const reports = useReports(token, features.reports);
   const mySkills = useMySkills(token, features.skills);
+  const starters = useStarterPrompts(token);
   // Bumped after a skill fills the text box: the composer takes the focus
   const [focusSignal, setFocusSignal] = useState<number | undefined>(undefined);
 
@@ -536,7 +539,11 @@ export const Chat = (props: {
             steps={progressSteps(socket.progress)}
             empty={
               panel ?? (
-                <WelcomeScreen agent={currentAgent} onSuggestion={setInput} />
+                <WelcomeScreen
+                  agent={currentAgent}
+                  suggestions={welcomeSuggestions(target.agent, starters, currentAgent.suggestions)}
+                  onSuggestion={setInput}
+                />
               )
             }
           />
