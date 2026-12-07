@@ -735,6 +735,204 @@
   flex-shrink: 0;
 }
 
+/* ---- Model selector ---- */
+.model-selector {
+  position: relative;
+  display: inline-block;
+}
+
+.model-selector-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 8px 8px 10px;
+  background: transparent;
+  color: var(--chat-text);
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.model-selector-name {
+  max-width: 10rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.625rem;
+  font-weight: 700;
+  color: var(--chat-text);
+}
+
+.model-selector-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.model-selector-menu {
+  min-width: 18rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 0.5rem;
+  background: var(--chat-surface-elevated);
+  border: 1px solid var(--chat-border);
+  border-radius: var(--chat-radius);
+  box-shadow: var(--chat-menu-shadow);
+  animation: agent-selector-menu-enter 0.16s ease-out;
+}
+
+.model-selector-section h3 {
+  margin: 0.5rem 0.5rem 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--chat-text-muted);
+}
+
+.model-selector-section ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.model-selector-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--chat-radius-sm);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.model-selector-option + .model-selector-option {
+  margin-top: 2px;
+}
+
+.model-selector-option:hover {
+  background: var(--chat-hover);
+}
+
+.model-selector-option--selected {
+  background: rgba(95, 124, 58, 0.18);
+}
+
+.model-selector-option--selected:hover {
+  background: rgba(95, 124, 58, 0.28);
+}
+
+.model-selector-option[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.model-selector-option-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+
+.model-selector-option-name {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--chat-text);
+  letter-spacing: -0.005em;
+}
+
+.model-selector-option-desc {
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.model-selector-option svg {
+  color: var(--chat-accent);
+  flex-shrink: 0;
+}
+
+.model-selector-save-error {
+  margin: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+  color: #d9534f;
+}
+
+.model-selector-foot {
+  margin: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--chat-text-muted);
+}
+
+.model-selector-error {
+  margin: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--chat-text-muted);
+}
+
+.model-selector-error p {
+  margin: 0 0 0.25rem;
+}
+
+.model-selector-retry {
+  padding: 0;
+  background: none;
+  border: none;
+  font: inherit;
+  color: var(--chat-text-muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* The summary row: shows the current model, it isn't a choice */
+.model-selector-current,
+.model-selector-current:hover {
+  cursor: default;
+}
+
+.model-selector-more {
+  width: 100%;
+  margin-top: 2px;
+  background: none;
+  border: none;
+  font: inherit;
+}
+
+.model-selector-more svg {
+  color: var(--chat-text-muted);
+}
+
+.model-selector-more--open {
+  background: var(--chat-hover);
+}
+
+/* The flyout with an agent's whole list, beside the menu */
+.model-selector-flyout {
+  min-width: 16rem;
+}
+
+@media (max-width: 640px) {
+  /* No room beside it: the list covers the menu */
+  .model-selector-popover {
+    display: block;
+  }
+
+  .model-selector-flyout {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+  }
+}
+
+.model-selector-list {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
 /* ---- Responsive ---- */
 @media (max-width: 640px) {
   .chat-dashboard {
@@ -776,6 +974,11 @@
   .agent-selector,
   .agent-selector-trigger {
     width: 100%;
+  }
+
+  .model-selector-menu {
+    min-width: 0;
+    width: calc(100vw - 32px);
   }
 
   .agent-selector-trigger {
@@ -1047,7 +1250,8 @@
   min-width: 0;
 }
 
-.msg-used-files {
+.msg-used-files,
+.msg-models {
   margin: 6px 0 0;
   font-size: 0.8125rem;
   color: var(--chat-text-muted);

@@ -51,3 +51,9 @@ export const writePanelPref = (storage: Pick<Storage, "setItem"> | null, open: b
     // Private mode or blocked storage: the choice just isn't remembered
   }
 };
+
+export type FilesMode = "attachments" | "generated" | "both";
+
+/** The files panel's sections: the conversation's attachments, the user's reports, or both */
+export const filesModeFor = (attachments: boolean, reports: boolean): FilesMode | null =>
+  attachments && reports ? "both" : attachments ? "attachments" : reports ? "generated" : null;

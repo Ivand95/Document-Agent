@@ -5,11 +5,13 @@ import type {
   ConnectionStatus,
   DataClass,
   DiscoverReport,
+  Operation,
   Risk,
   SyncReport,
 } from "../../utils/api/capabilities";
 import type { AdminArea } from "../areas";
 import type { BadgeTone } from "../components/StatusBadge";
+import { sqlOperationType } from "./sqlOperations";
 
 export const KIND_LABELS: Record<CapabilityKind, string> = {
   tool: "Nativa",
@@ -76,12 +78,20 @@ export const CONNECTION_STATUS: Record<ConnectionStatus, { label: string; tone: 
 export type OperationField = "enabled" | "limits" | "read_only" | "description" | "arg_schema";
 
 /** What the backend lets an admin change on an operation of this kind. */
-export const editableOperationFields = (kind: CapabilityKind): ReadonlySet<OperationField> => {
+export const editableOperationFields = (kind: CapabilityKind, operation?: Operation): ReadonlySet<OperationField> => {
   const fields = new Set<OperationField>(["enabled", "limits"]);
   if (kind === "mcp" || kind === "cli") fields.add("read_only");
   if (kind === "cli") {
     fields.add("description");
     fields.add("arg_schema");
+  }
+  if (kind === "sql" && operation) {
+    const type = sqlOperationType(operation);
+    if (type !== "builtin") {
+      fields.add("description");
+      fields.add("arg_schema");
+    }
+    if (type === "procedure" || type === "function") fields.add("read_only");
   }
   return fields;
 };

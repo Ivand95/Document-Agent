@@ -14,7 +14,7 @@ import {
 
 const conv = (id: string, lastUsed = "2026-12-03T10:00:00Z", deleteAt = "2026-12-05T10:00:00Z"): SavedConversation => ({
   id,
-  agent: "documents",
+  agent: "assistant",
   title: id,
   created_at: lastUsed,
   last_used_at: lastUsed,
@@ -77,7 +77,7 @@ describe("closeCode", () => {
 
 describe("stored conversation", () => {
   it("is per agent", () => {
-    expect(storageKey("documents")).toBe("chat.conversation.documents");
+    expect(storageKey("assistant")).toBe("chat.conversation.assistant");
     expect(storageKey("audio")).toBe("chat.conversation.audio");
   });
 
@@ -88,12 +88,12 @@ describe("stored conversation", () => {
       setItem: (k: string, v: string) => void data.set(k, v),
       removeItem: (k: string) => void data.delete(k),
     };
-    expect(readStored(storage, "documents")).toBeNull();
-    writeStored(storage, "documents", "c1");
-    expect(readStored(storage, "documents")).toBe("c1");
+    expect(readStored(storage, "assistant")).toBeNull();
+    writeStored(storage, "assistant", "c1");
+    expect(readStored(storage, "assistant")).toBe("c1");
     expect(readStored(storage, "audio")).toBeNull();
-    writeStored(storage, "documents", null);
-    expect(readStored(storage, "documents")).toBeNull();
+    writeStored(storage, "assistant", null);
+    expect(readStored(storage, "assistant")).toBeNull();
   });
 
   it("survives a storage that throws or is missing", () => {
@@ -108,10 +108,10 @@ describe("stored conversation", () => {
         throw new Error("denied");
       },
     };
-    expect(readStored(broken, "documents")).toBeNull();
-    expect(() => writeStored(broken, "documents", "c1")).not.toThrow();
-    expect(readStored(null, "documents")).toBeNull();
-    expect(() => writeStored(null, "documents", "c1")).not.toThrow();
+    expect(readStored(broken, "assistant")).toBeNull();
+    expect(() => writeStored(broken, "assistant", "c1")).not.toThrow();
+    expect(readStored(null, "assistant")).toBeNull();
+    expect(() => writeStored(null, "assistant", "c1")).not.toThrow();
   });
 });
 

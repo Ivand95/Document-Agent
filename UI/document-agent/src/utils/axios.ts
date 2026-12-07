@@ -46,11 +46,9 @@ export const logoutSession = (token: string) =>
   http.post("/auth/logout", null, bearer(token));
 
 // The caller sends authFrame (chat/chatProtocol.ts) on open and treats the socket as usable only after {"type":"ready"}
-export const documentAgentWebSocket = () => new WebSocket(`${WS_URL}/ws/chat`);
+export const assistantWebSocket = () => new WebSocket(`${WS_URL}/ws/chat/assistant`);
 
 export const audioAgentWebSocket = () => new WebSocket(`${WS_URL}/ws/chat/audio`);
-
-export const reportsAgentWebSocket = () => new WebSocket(`${WS_URL}/ws/chat/reports`);
 
 // ---- Permissions (RBAC). The UI only uses them to choose what to show; the API enforces them ----
 

@@ -42,9 +42,9 @@ interface SocketState {
   warnings: string[];
   refusal: Refusal | null;
   attachments: Attachment[];
-  /** Reports agent: the steps of the answer being prepared (emptied by the answer, an error or a new question) */
+  /** Assistant (report turns): the steps of the answer being prepared (emptied by the answer, an error or a new question) */
   progress: ProgressStep[];
-  /** Reports agent: the conversation's MCP servers; null until the server answered */
+  /** Assistant (report turns): the conversation's MCP servers; null until the server answered */
   mcps: McpToggle[] | null;
   /** The MCP server whose switch is waiting for the server's answer */
   pendingMcp: string | null;
@@ -68,7 +68,13 @@ const fresh = (seq: number): SocketState => ({
 });
 
 /** The chat socket for one conversation. target null: don't connect (waiting for the list). */
-export const useChatSocket = (agent: AgentDef, token: string, target: ChatTarget | null, handlers: SocketHandlers) => {
+export const useChatSocket = (
+  agent: AgentDef,
+  token: string,
+  target: ChatTarget | null,
+  handlers: SocketHandlers,
+  options: { requestTools: boolean },
+) => {
   const seq = target?.seq ?? -1;
   const conversationId = target?.conversationId ?? null;
   const connect = target !== null;
@@ -92,8 +98,11 @@ export const useChatSocket = (agent: AgentDef, token: string, target: ChatTarget
   const mcpListRef = useRef(false);
   const tokenRef = useRef(token);
   const handlersRef = useRef(handlers);
+  // Read on «ready»: a change in permissions never reconnects
+  const toolsRef = useRef(options.requestTools);
   useEffect(() => {
     handlersRef.current = handlers;
+    toolsRef.current = options.requestTools;
   });
 
   useEffect(() => {
@@ -107,14 +116,21 @@ export const useChatSocket = (agent: AgentDef, token: string, target: ChatTarget
     // Frames of a replaced socket never touch the new conversation's state
     const update = (change: (s: SocketState) => SocketState) =>
       setState((s) => (s.seq === seq ? change(s) : s));
-    const addAssistant = (content: Message["content"], report?: ReportExtras | null) =>
+    const addAssistant = (content: Message["content"], report?: ReportExtras | null, models?: string[]) =>
       update((s) => ({
         ...s,
         thinking: false,
         progress: [],
         messages: [
           ...s.messages,
-          { id: crypto.randomUUID(), role: "assistant", content, timestamp: new Date(), ...(report ? { report } : {}) },
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            content,
+            timestamp: new Date(),
+            ...(report ? { report } : {}),
+            ...(models?.length ? { models } : {}),
+          },
         ],
       }));
     const requestMcps = () => {
@@ -150,14 +166,14 @@ export const useChatSocket = (agent: AgentDef, token: string, target: ChatTarget
           warnings: frame.warnings,
           attachments: frame.attachments,
         }));
-        // The reports agent's tools: their state is kept with the conversation
-        if (agent.id === "reports") requestMcps();
+        // The assistant's tools (report turns): their state is kept with the conversation
+        if (toolsRef.current) requestMcps();
         if (frame.conversationId) handlersRef.current.onReady(frame.conversationId, frame.history.length > 0);
         return;
       }
       if (frame.kind === "answer") {
         awaitingRef.current = false;
-        addAssistant(frame.content, frame.report);
+        addAssistant(frame.content, frame.report, frame.models);
         if (frame.attachments) {
           const files = frame.attachments;
           update((s) => ({ ...s, attachments: files }));
@@ -287,6 +303,15 @@ export const useChatSocket = (agent: AgentDef, token: string, target: ChatTarget
     setState((s) => (s.seq === seq ? { ...s, mcpsError: false } : s));
     return true;
   }, [seq]);
+
+  // Permissions that load after the ready frame: ask for the tools then
+  const needsTools = options.requestTools && current.status === "online" && current.mcps === null && !current.mcpsError;
+  useEffect(() => {
+    const ws = wsRef.current;
+    if (!needsTools || mcpListRef.current || !ws || ws.readyState !== WebSocket.OPEN) return;
+    mcpListRef.current = true;
+    ws.send(mcpsFrame());
+  }, [needsTools]);
 
   return { ...current, send, forgetAttachment, toggleMcp, reloadMcps };
 };

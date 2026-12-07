@@ -69,3 +69,21 @@
 .admin-sql-note .admin-msg {
   grid-column: 1 / -1;
 }
+.admin-sql-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+}
+.admin-sql-prefixed {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.admin-sql-prefixed .admin-input {
+  flex: 1;
+}
+.admin-sql-definition {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  white-space: pre-wrap;
+  margin: 0 0 0.75rem;
+}

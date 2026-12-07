@@ -7,7 +7,9 @@ import { adminContainer } from "../components/adminContainer";
 import { JsonField } from "../components/JsonField";
 import { isSuperAdmin } from "../components/permissionMatrix/matrixModel";
 import { editableOperationFields, readOnlyLock } from "./capabilityLabels";
+import { LimitsFields } from "./LimitsFields";
 import { formToLimits, limitsToForm, operationNameError, type LimitsForm } from "./operationForm";
+import { definitionLines, isRoutine, sqlOperationType } from "./sqlOperations";
 
 const DEFAULT_SCHEMA = '{\n  "type": "object",\n  "properties": {}\n}';
 
@@ -36,9 +38,12 @@ interface OperationDialogProps {
 export const OperationDialog = ({ capability, operation, onCancel, onSaved }: OperationDialogProps) => {
   const { token, permissions } = useAdmin();
   const superAdmin = isSuperAdmin(permissions.roles);
-  const editable = editableOperationFields(capability.kind);
+  const editable = editableOperationFields(capability.kind, operation ?? undefined);
+  const sql = capability.kind === "sql";
+  const routine = sql && operation !== null && isRoutine(operation);
+  const builtin = sql && operation !== null && sqlOperationType(operation) === "builtin";
   const creating = operation === null;
-  const ids = { title: useId(), name: useId(), description: useId(), readOnly: useId(), timeout: useId(), output: useId(), rows: useId() };
+  const ids = { title: useId(), name: useId(), description: useId(), readOnly: useId() };
   const [name, setName] = useState("");
   const [description, setDescription] = useState(operation?.description ?? "");
   const [schema, setSchema] = useState(() => (operation ? JSON.stringify(operation.arg_schema, null, 2) : DEFAULT_SCHEMA));
@@ -48,7 +53,7 @@ export const OperationDialog = ({ capability, operation, onCancel, onSaved }: Op
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const lock = readOnlyLock(capability.risk, { read_only: operation?.read_only ?? false }, superAdmin);
+  const lock = routine ? null : readOnlyLock(capability.risk, { read_only: operation?.read_only ?? false }, superAdmin);
   const parsedSchema = parseSchema(schema);
   const parsedLimits = formToLimits(limits);
   const limitErrors = touched && !parsedLimits.ok ? parsedLimits.errors : {};
@@ -72,7 +77,7 @@ export const OperationDialog = ({ capability, operation, onCancel, onSaved }: Op
         onSaved(data);
       } else {
         const body: OperationPatch = { limits: parsedLimits.limits };
-        if (editable.has("read_only")) body.read_only = readOnly;
+        if (editable.has("read_only") && (!routine || superAdmin)) body.read_only = readOnly;
         if (editable.has("description")) body.description = description.trim();
         if (editable.has("arg_schema") && parsedSchema.ok) body.arg_schema = parsedSchema.value;
         const { data } = await updateOperation(token, capability.id, operation.operation, body);
@@ -83,25 +88,6 @@ export const OperationDialog = ({ capability, operation, onCancel, onSaved }: Op
       setBusy(false);
     }
   };
-
-  const limitField = (field: keyof LimitsForm, id: string, label: string, hint: string) => (
-    <div className="admin-field">
-      <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        className="admin-input"
-        inputMode="numeric"
-        value={limits[field]}
-        disabled={busy}
-        aria-invalid={!!limitErrors[field]}
-        aria-describedby={`${id}-msg`}
-        onChange={(event) => setLimits((current) => ({ ...current, [field]: event.target.value }))}
-      />
-      <span id={`${id}-msg`} className={limitErrors[field] ? "admin-msg admin-msg--error" : "admin-field-hint"}>
-        {limitErrors[field] ?? hint}
-      </span>
-    </div>
-  );
 
   return (
     <Dialog
@@ -115,6 +101,13 @@ export const OperationDialog = ({ capability, operation, onCancel, onSaved }: Op
     >
       <DialogTitle id={ids.title}>{creating ? "Nueva operación" : `Operación ${operation.operation}`}</DialogTitle>
       <DialogContent>
+        {builtin && <p className="admin-muted">Las operaciones integradas solo cambian sus límites.</p>}
+        {routine && operation.sql && (
+          <div className="admin-field">
+            <span>Definición</span>
+            <pre className="admin-sql-definition">{definitionLines(operation.sql).join("\n")}</pre>
+          </div>
+        )}
         {creating && (
           <div className="admin-field">
             <label htmlFor={ids.name}>Nombre</label>
@@ -155,14 +148,23 @@ export const OperationDialog = ({ capability, operation, onCancel, onSaved }: Op
             value={schema}
             onChange={setSchema}
             error={parsedSchema.ok ? null : parsedSchema.error}
-            hint="Lo que el modelo debe enviar al llamarla."
+            hint={
+              routine
+                ? "Puedes restringirlos (enum, required, descripciones), no añadir parámetros."
+                : "Lo que el modelo debe enviar al llamarla."
+            }
             disabled={busy}
           />
         )}
-        {limitField("timeout", ids.timeout, "Timeout (segundos)", "De 1 a 300. Vacío: el de la capacidad.")}
-        {limitField("maxOutput", ids.output, "Salida máxima (caracteres)", "De 100 a 200 000. Vacío: sin límite propio.")}
-        {limitField("maxRows", ids.rows, "Filas máximas", "De 1 a 100 000. Vacío: sin límite propio.")}
-        {(creating || editable.has("read_only")) && (
+        <LimitsFields limits={limits} errors={limitErrors} disabled={busy} onChange={setLimits} />
+        {routine && !superAdmin && (
+          <p className="admin-muted">
+            {operation.read_only
+              ? "Solo lectura: confirmado."
+              : "Solo lectura: sin confirmar (solo un super administrador lo confirma)."}
+          </p>
+        )}
+        {(creating || editable.has("read_only")) && !(routine && !superAdmin) && (
           <div className="admin-check" title={lock ?? undefined}>
             <input
               id={ids.readOnly}

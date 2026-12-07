@@ -3,7 +3,7 @@ import { bearer, http } from "../axios";
 /** A saved chat conversation (app/api/conversations.py): never its content */
 export interface SavedConversation {
   id: string;
-  agent: "documents" | "audio" | "reports";
+  agent: "assistant" | "audio";
   title: string;
   created_at: string;
   last_used_at: string;

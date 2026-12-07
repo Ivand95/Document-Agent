@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { audioAgentWebSocket, documentAgentWebSocket } from "./axios";
+import { audioAgentWebSocket, assistantWebSocket } from "./axios";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -16,10 +16,10 @@ describe("chat sockets", () => {
         }
       },
     );
-    documentAgentWebSocket();
+    assistantWebSocket();
     audioAgentWebSocket();
     expect(urls).toHaveLength(2);
-    expect(urls[0]).toMatch(/\/ws\/chat$/);
+    expect(urls[0]).toMatch(/\/ws\/chat\/assistant$/);
     expect(urls[1]).toMatch(/\/ws\/chat\/audio$/);
   });
 });

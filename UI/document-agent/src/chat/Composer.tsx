@@ -27,6 +27,8 @@ interface ComposerProps {
   };
   /** The ➕ options menu, left of the agent selector */
   options?: ReactNode;
+  /** The model picker, left of the agent selector */
+  modelSelector?: ReactNode;
   /** The pending-files line, above the text box */
   note?: ReactNode;
   /** A file is still uploading: sending waits for it */
@@ -47,6 +49,7 @@ export const Composer = ({
   onSelectAgent,
   attach,
   options,
+  modelSelector,
   note,
   uploading = false,
   focusSignal,
@@ -149,13 +152,16 @@ export const Composer = ({
       </div>
       <div className="options-container">
         {options}
-        <AgentSelector
-          agents={agents}
-          currentAgentId={agentId}
-          wsStatus={status}
-          disabled={thinking}
-          onSelect={onSelectAgent}
-        />
+        <div>
+          {modelSelector}
+          <AgentSelector
+            agents={agents}
+            currentAgentId={agentId}
+            wsStatus={status}
+            disabled={thinking}
+            onSelect={onSelectAgent}
+          />
+        </div>
       </div>
     </form>
   );

@@ -19,6 +19,7 @@ import type { SavedReport } from "../utils/api/reports";
 import { apiErrorMessage } from "../utils/apiError";
 import { logoutSession } from "../utils/axios";
 import { useMyPermissions } from "../utils/permissions";
+import { agentFeatures, visibleAgents } from "./agentFeatures";
 import { AGENTS, API_AGENT_IDS } from "./agents";
 import { acceptAttr } from "./attachmentRules";
 import { ChatOptionsMenu } from "./ChatOptionsMenu";
@@ -40,8 +41,10 @@ import {
   writeStored,
 } from "./conversationChoice";
 import { DropOverlay } from "./DropOverlay";
-import { filesBadgeCount } from "./filesPanelRules";
+import { filesBadgeCount, filesModeFor } from "./filesPanelRules";
 import { MessageList } from "./MessageList";
+import { ModelSelector } from "./ModelSelector";
+import { sectionsFor } from "./modelChoice";
 import { PendingFilesNote } from "./PendingFilesNote";
 import { progressSteps } from "./reportRules";
 import { ReportsPanel } from "./ReportsPanel";
@@ -53,6 +56,9 @@ import { useFilesPanel } from "./useFilesPanel";
 import { blockFileDrops, useFileDrop } from "./useFileDrop";
 import { skillPrompt } from "./skillPrompt";
 import { useMySkills } from "./useMySkills";
+import { useMyModels } from "./useMyModels";
+import { useStarterPrompts } from "./useStarterPrompts";
+import { welcomeSuggestions } from "./starterPrompts";
 import { useReports } from "./useReports";
 import { WelcomeScreen } from "./WelcomeScreen";
 import "./style.css";
@@ -91,16 +97,11 @@ export const Chat = (props: {
   const navigate = useNavigate();
   const token = props.userInfo.access_token;
   const { permissions } = useMyPermissions(token);
-  // Only the agents RBAC allows (the documents agent until permissions load); the server checks again
-  const agents = useMemo(
-    () =>
-      AGENTS.filter(
-        (a) =>
-          a.id === "document" ||
-          permissions?.agents.includes(API_AGENT_IDS[a.id]),
-      ),
-    [permissions],
-  );
+  // Only the agents RBAC allows (the assistant until permissions load); the server checks again
+  const agents = useMemo(() => {
+    const keys = visibleAgents(permissions);
+    return AGENTS.filter((a) => keys.includes(a.id));
+  }, [permissions]);
   // noSsr: phones get the drawer on the first render instead of flashing the inline sidebar
   const isMobile = useMediaQuery("(max-width:767px)", { noSsr: true });
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -118,13 +119,12 @@ export const Chat = (props: {
   // This tab's conversation per agent: mirrors sessionStorage so rendering stays pure
   const [stored, setStored] = useState<Record<ApiAgentId, string | null>>(
     () => ({
-      documents: readStored(sessionStore(), "documents"),
+      assistant: readStored(sessionStore(), "assistant"),
       audio: readStored(sessionStore(), "audio"),
-      reports: readStored(sessionStore(), "reports"),
     }),
   );
   const [target, setTarget] = useState<Target>(() =>
-    startTarget(0, "document", readStored(sessionStore(), "documents")),
+    startTarget(0, "assistant", readStored(sessionStore(), "assistant")),
   );
   // A conversation the user is deleting: its socket close (4002) is expected, not news
   const deletingId = useRef<string | null>(null);
@@ -138,21 +138,24 @@ export const Chat = (props: {
   const apiAgent = API_AGENT_IDS[target.agent];
   const currentAgent = AGENTS.find((a) => a.id === target.agent) ?? AGENTS[0];
   const conversations = useConversations(token, apiAgent);
-  // Files: documents agent only, with the chat_attachments feature (the server checks every upload too)
-  const canAttach =
-    target.agent === "document" &&
-    !!permissions?.features?.includes("chat_attachments");
+  const features = agentFeatures(target.agent, permissions);
+  // Files: the assistant with the chat_attachments feature (the server checks every upload too)
+  const canAttach = features.attachments;
   const attachments = useAttachments(token, target.seq, canAttach);
-  // Reports agent: the user's saved reports (the files panel)
-  const reports = useReports(token, target.agent === "reports");
-  const mySkills = useMySkills(token, target.agent === "reports");
+  // The assistant's reports: the user's saved reports (the files panel)
+  const reports = useReports(token, features.reports);
+  const mySkills = useMySkills(token, features.skills);
+  const starters = useStarterPrompts(token);
+  const assistant = target.agent === "assistant";
+  const myModels = useMyModels(token, assistant);
   // Bumped after a skill fills the text box: the composer takes the focus
   const [focusSignal, setFocusSignal] = useState<number | undefined>(undefined);
 
-  // An admin may revoke the agent in use: fall back to the documents agent (adjusted during render)
+  // An admin may revoke the agent in use: fall back to the first allowed one (adjusted during render)
   if (!agents.some((a) => a.id === target.agent)) {
+    const fallback = agents[0]?.id ?? "assistant";
     setNotice(null);
-    setTarget(startTarget(target.seq + 1, "document", stored.documents));
+    setTarget(startTarget(target.seq + 1, fallback, stored[API_AGENT_IDS[fallback]]));
   } else if (target.waiting && (conversations.data || conversations.error)) {
     // The tab had no conversation: once the list is here, open the most recent one (or a new one).
     // else-if: after a fallback this render's list is the revoked agent's, and spreading the stale target would undo it
@@ -233,30 +236,26 @@ export const Chat = (props: {
           .then((list) => moveOn(seq, nextAfterLoss(list ?? fallback, lostId)));
       },
     },
+    { requestTools: features.tools },
   );
 
   /** The conversation on screen: the server's id once ready, else the one asked for */
   const openId = socket.conversationId ?? target.conversationId;
   const refusal = socket.refusal;
   const files = socket.attachments;
-  // The files panel: documents (with the feature, or with files to remove) and reports (the user's saved reports)
-  const filesMode: "attachments" | "generated" | null =
-    target.agent === "reports"
-      ? "generated"
-      : target.agent === "document" && (canAttach || files.length > 0)
-        ? "attachments"
-        : null;
+  // The files panel: attachments (with the feature, or with files to remove) and/or the user's saved reports
+  const filesMode = filesModeFor(canAttach || files.length > 0, features.reports);
   const filesPanel = useFilesPanel(filesMode && `${target.seq}:${filesMode}`);
   const badge = filesBadgeCount(
     files.length,
     attachments.pending,
-    filesMode === "generated" ? (reports.data?.reports.length ?? 0) : 0,
+    filesMode === "generated" || filesMode === "both" ? (reports.data?.reports.length ?? 0) : 0,
   );
   const fileCount =
     files.length +
     attachments.pending.filter((p) => p.status !== "error").length;
   const addFiles = (list: File[]) => attachments.add(list, files);
-  // Attaching (➕ menu and paste): documents agent with the feature
+  // Attaching (➕ menu and paste): the assistant with the feature
   const attach = canAttach
     ? {
         accept: acceptAttr(attachments.limits),
@@ -545,7 +544,11 @@ export const Chat = (props: {
             steps={progressSteps(socket.progress)}
             empty={
               panel ?? (
-                <WelcomeScreen agent={currentAgent} onSuggestion={setInput} />
+                <WelcomeScreen
+                  agent={currentAgent}
+                  suggestions={welcomeSuggestions(target.agent, starters, currentAgent.suggestions)}
+                  onSuggestion={setInput}
+                />
               )
             }
           />
@@ -562,6 +565,20 @@ export const Chat = (props: {
             uploading={attachments.uploading}
             focusSignal={focusSignal}
             attach={attach}
+            modelSelector={
+              assistant && (myModels.error || sectionsFor(myModels.view).length > 0) ? (
+                <ModelSelector
+                  view={myModels.view}
+                  error={myModels.error}
+                  saving={myModels.saving}
+                  saveError={myModels.saveError}
+                  disabled={socket.thinking}
+                  onChoose={myModels.choose}
+                  onClear={myModels.clear}
+                  onRetry={myModels.reload}
+                />
+              ) : undefined
+            }
             note={
               canAttach ? (
                 <PendingFilesNote
@@ -576,7 +593,7 @@ export const Chat = (props: {
                 busy={socket.thinking}
                 attach={attach}
                 tools={
-                  target.agent === "reports"
+                  features.tools
                     ? {
                         mcps: socket.mcps,
                         error: socket.mcpsError,
@@ -588,7 +605,7 @@ export const Chat = (props: {
                     : undefined
                 }
                 skills={
-                  target.agent === "reports"
+                  features.skills
                     ? {
                         list: mySkills.skills,
                         loading: mySkills.loading,

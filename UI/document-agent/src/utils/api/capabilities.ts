@@ -35,6 +35,36 @@ export interface OperationLimits {
   max_rows?: number;
 }
 
+export interface SqlParam {
+  name: string;
+  type: string;
+  max_length?: number | null;
+}
+
+/** capability_operations.sql (app/capabilities/sql/service.py) */
+export type SqlDefinition =
+  | { type: "list_tables" | "describe_table" | "run_query" }
+  | { type: "query"; text: string; params: Record<string, string>; tables: string[] }
+  | { type: "procedure"; schema: string; name: string; params: SqlParam[]; signature: string }
+  | {
+      type: "function";
+      schema: string;
+      name: string;
+      params: SqlParam[];
+      signature: string;
+      volatility: string;
+      returns_set: boolean;
+    };
+
+export interface SqlDiscoverReport {
+  added: string[];
+  changed: string[];
+  disabled: string[];
+  skipped: { procedure: string; reason: string }[];
+  /** PostgreSQL functions marked volatile */
+  volatile?: string[];
+}
+
 export interface Operation {
   capability_id: string;
   operation: string;
@@ -44,6 +74,8 @@ export interface Operation {
   read_only: boolean;
   arg_schema: Record<string, unknown>;
   limits: OperationLimits;
+  /** SQL capabilities: what the operation runs */
+  sql?: SqlDefinition | null;
 }
 
 export interface Connection {
@@ -129,9 +161,13 @@ export interface OperationCreate {
   arg_schema: Record<string, unknown>;
   limits: OperationLimits;
   read_only: boolean;
+  /** SQL saved query: the SELECT */
+  sql?: string;
 }
 
-export type OperationPatch = Partial<Pick<Operation, "enabled" | "read_only" | "description" | "arg_schema" | "limits">>;
+export type OperationPatch = Partial<
+  Pick<Operation, "enabled" | "read_only" | "description" | "arg_schema" | "limits">
+> & { sql?: string };
 
 export interface ConnectionCreate {
   name: string;
@@ -169,7 +205,7 @@ export const updateCapability = (token: string, id: string, body: CapabilityPatc
 export const deleteCapability = (token: string, id: string) => http.delete(`${BASE}/${id}`, bearer(token));
 
 export const discoverOperations = (token: string, id: string) =>
-  http.post<DiscoverReport>(`${BASE}/${id}/discover`, {}, bearer(token));
+  http.post<DiscoverReport | SqlDiscoverReport>(`${BASE}/${id}/discover`, {}, bearer(token));
 
 export const addOperation = (token: string, id: string, body: OperationCreate) =>
   http.post<Operation>(`${BASE}/${id}/operations`, body, bearer(token));
