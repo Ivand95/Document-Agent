@@ -13,6 +13,7 @@ from starlette.websockets import WebSocketDisconnect  # noqa: E402
 import main  # noqa: E402
 from api import chat  # noqa: E402
 from core import security  # noqa: E402
+from log_capture import assert_nothing_leaked, captured_logs  # noqa: E402
 from rbac_fixtures import FakeRBAC, rule, ws_connect  # noqa: E402
 
 
@@ -161,6 +162,20 @@ class MainChatTest(unittest.TestCase):
             ws.receive_json()
         inputs, _ = self.graph.calls[-1]
         self.assertEqual(sorted(inputs["allowed_categories"]), ["FI", "MKT", "OTROS"])
+
+    def test_questions_and_tokens_are_not_logged(self):
+        """WP16: the question (it can carry member data) and the token never reach the logs."""
+        question = "PREGUNTA-PRIVADA-777 de la cédula 001-1234567-8"
+        token = self.token(department="Marketing")
+        with captured_logs() as logs:
+            with ws_connect(self.client, "/ws/chat", token) as ws:
+                ws.send_json({"message": question})
+                ws.receive_json()
+            self.client.post("/chat", json={"message": question}, headers={"Authorization": f"Bearer {token}"})
+            self.client.post("/chat", json={"message": question}, headers={"Authorization": "Bearer " + token[:-4] + "xxxx"})
+        self.assertEqual(len(self.graph.calls), 2)
+        assert_nothing_leaked(self, logs, "PREGUNTA-PRIVADA-777", "001-1234567-8", token, token.split(".")[2],
+                              audit=self.rbac.audit)
 
 
 if __name__ == "__main__":

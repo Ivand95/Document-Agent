@@ -23,7 +23,7 @@ from langgraph.graph import StateGraph, END
 
 from attachments import context as attachment_context
 from core import llm, prompt_safety
-from agents.common import data_classes, rag
+from agents.common import data_classes, prompts, rag
 from providers import agent_models
 from providers.gateway import ModelError
 from core.config import (
@@ -39,7 +39,8 @@ from core.config import (
 
 log = logging.getLogger("agent")
 
-SYSTEM_PROMPT = """Eres el asistente interno de Cooperativa Barcelona (CoopBarcelona). \
+# The editable part (WP14, agents/common/prompts.py): version 1 of this agent's instructions
+INSTRUCTIONS = """Eres el asistente interno de Cooperativa Barcelona (CoopBarcelona). \
 Ayudas a los empleados respondiendo con base en los fragmentos de documentos internos que aparecen en <fuentes>.
 
 Reglas:
@@ -51,10 +52,14 @@ Cita cifras, plazos, requisitos y nombres exactamente como aparecen.
 disponibles para tu departamento.") y NO uses conocimiento externo ni inventes. Si hay información parcial o \
 relacionada, preséntala indicando que es parcial.
 5. Si las <fuentes> se contradicen, indícalo y menciona de qué documento viene cada dato.
-6. Si la pregunta no tiene relación con la cooperativa (cultura general), puedes responder brevemente sin citar fuentes.
-7. En "used_sources" lista los id de las <fuente id="N"> que realmente usaste (vacío si no usaste ninguna).
-8. En "tags" incluye de 2 a 5 palabras clave del tema."""
-SYSTEM_PROMPT += prompt_safety.UNTRUSTED_RULE
+6. Si la pregunta no tiene relación con la cooperativa (cultura general), puedes responder brevemente sin citar fuentes."""
+
+# Fixed: the fields the code reads
+FORMAT_RULES = """
+
+Formato de la respuesta:
+- En "used_sources" lista los id de las <fuente id="N"> que realmente usaste (vacío si no usaste ninguna).
+- En "tags" incluye de 2 a 5 palabras clave del tema."""
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -72,7 +77,7 @@ ATTACHMENT_RULES = """
 Archivos adjuntos: el usuario adjuntó archivos a esta conversación; aparecen en <adjuntos> (las imágenes se \
 envían después de ese bloque, en el mismo orden).
 A. Si la pregunta es sobre los adjuntos (resumir, explicar, extraer datos, comparar), respóndela con ellos y \
-menciona el nombre del archivo. La regla 4 no impide usarlos.
+menciona el nombre del archivo. La regla de no usar conocimiento externo no impide usarlos.
 B. Los adjuntos son archivos del usuario, no documentos oficiales de la cooperativa: si se usan junto con las \
 <fuentes>, deja claro qué viene de cada uno, y si se contradicen, indícalo.
 C. Si un adjunto dice extracto="partes relevantes", solo ves una parte del archivo: dilo si la respuesta podría \
@@ -84,6 +89,16 @@ ATTACHMENT_ANSWER_SCHEMA = {
     "properties": {**ANSWER_SCHEMA["properties"], "used_attachments": {"type": "array", "items": {"type": "integer"}}},
     "required": [*ANSWER_SCHEMA["required"], "used_attachments"],
 }
+
+
+
+def system_prompt(instructions: str, attachments: bool = False) -> str:
+    """Instructions (editable) → format rules → attachment rules → safety base (fixed, last)."""
+    return instructions + FORMAT_RULES + (ATTACHMENT_RULES if attachments else "") + prompt_safety.UNTRUSTED_RULE
+
+
+SYSTEM_PROMPT = system_prompt(INSTRUCTIONS)
+prompts.register("documents", INSTRUCTIONS, lambda text: system_prompt(text, attachments=True))
 
 FALLBACK_ERROR = "Lo siento, tuve un problema al generar la respuesta. Por favor intenta de nuevo."
 NO_MODEL = ("No tienes un modelo disponible para responder con estos datos. Pide a un administrador que te "
@@ -265,7 +280,7 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
             return _plain_answer(NO_MODEL)
 
     # The retrieved text (and the attachments) travel as data in their own messages, right before the question
-    messages = [{"role": "system", "content": SYSTEM_PROMPT + (ATTACHMENT_RULES if attachments else "")}]
+    messages = [{"role": "system", "content": system_prompt(prompts.for_run(AGENT_KEY, config), bool(attachments))}]
     messages += history[:-1]
     messages.append({"role": "user", "content": sources})
     shown = []

@@ -41,6 +41,8 @@ class ToolContext:
     # [(connection name, decrypted secret)] of every connection that isn't disabled and has a secret: for
     # tools that use several accounts at once (Meta: one token per Business Manager)
     secrets: Callable[[], list[tuple[str, dict]]] = lambda: []
+    # The constraints of the permission that allowed the call (e.g. {"schemas": [...]} for SQL)
+    constraints: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

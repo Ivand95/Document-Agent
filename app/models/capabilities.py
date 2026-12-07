@@ -10,7 +10,7 @@ Risk = Literal["read", "write", "financial"]
 
 class CapabilityCreate(BaseModel):
     key: str = Field(pattern=KEY_PATTERN)
-    kind: Literal["mcp", "cli"]
+    kind: Literal["mcp", "cli", "sql"]
     name: str = Field(min_length=1, max_length=100)
     description: str = Field("", max_length=2000)
     risk: Risk = "read"
@@ -35,6 +35,8 @@ class OperationCreate(BaseModel):
     read_only: bool = False
     # CLI: the command template, e.g. ["insights", "--account", "{account}", ["--since={since}"]]
     command: list | None = None
+    # SQL (saved query): the SELECT, with @parameters from arg_schema
+    sql: str | None = Field(None, max_length=20_000)
 
 
 class OperationUpdate(BaseModel):
@@ -44,6 +46,7 @@ class OperationUpdate(BaseModel):
     arg_schema: dict | None = None
     limits: dict | None = None
     command: list | None = None  # CLI only
+    sql: str | None = Field(None, max_length=20_000)  # SQL saved queries only
 
 
 class ConnectionCreate(BaseModel):

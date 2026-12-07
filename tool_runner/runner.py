@@ -15,6 +15,16 @@ Each run: a fresh 0700 directory, `python -I harness.py` as a child with a minim
 process group, CPU/memory/file/process limits and a wall-clock timeout. The child never sees the per-run
 token: its ctx.llm requests come back to this process, which forwards them to the app (or answers from
 the test's stub).
+
+Children run as the same user as this process, so (WP16):
+- the run directories are inside RUNS_DIR, which can be entered but not listed: a tool can't find another
+  run's directory (their names are random). In the container RUNS_DIR is a tmpfs owned by root, mode 1733
+  (docker-compose.yml), so a tool can't change that either; elsewhere it is made 0311 (weaker: the same
+  user could chmod it back);
+- on Linux this process is marked not dumpable at start-up, so a child can't read its environment
+  (TOOL_RUNNER_TOKEN) or memory (the per-run tokens) through /proc;
+- on Linux a child may have at most RUN_MAX_PROCESSES processes of this user at once (RLIMIT_NPROC): a
+  fork bomb stops there (and docker-compose's pids_limit holds the whole container).
 """
 import hmac
 import json
@@ -40,6 +50,8 @@ MAX_MEMORY_MB = 1024
 DEFAULT_MAX_OUTPUT = 1_000_000
 MAX_FILE_WRITE_BYTES = 10 * 1024 * 1024
 LLM_TIMEOUT = 90
+RUN_MAX_PROCESSES = int(os.getenv("RUN_MAX_PROCESSES", "64"))
+RUNS_DIR = os.getenv("RUNS_DIR") or os.path.join(tempfile.gettempdir(), "tool-runs")
 _slots = threading.BoundedSemaphore(int(os.getenv("RUNNER_MAX_CONCURRENT", "4")))
 
 
@@ -51,6 +63,8 @@ def _limits(cpu_seconds, memory_bytes):
     limits = ((resource.RLIMIT_CPU, cpu_seconds), (resource.RLIMIT_AS, memory_bytes),
               (resource.RLIMIT_FSIZE, MAX_FILE_WRITE_BYTES), (resource.RLIMIT_CORE, 0),
               (resource.RLIMIT_NOFILE, 64))
+    if sys.platform.startswith("linux"):  # elsewhere RLIMIT_NPROC counts every process of the user
+        limits += ((resource.RLIMIT_NPROC, RUN_MAX_PROCESSES),)
 
     def apply():
         for kind, value in limits:
@@ -109,7 +123,7 @@ def execute(job: dict) -> dict:
     max_output = int(job.get("max_output_bytes") or DEFAULT_MAX_OUTPUT)
     llm = job.get("llm") or None
     started = time.monotonic()
-    root = tempfile.mkdtemp(prefix="run-")
+    root = tempfile.mkdtemp(prefix="run-", dir=runs_dir())
     os.chmod(root, 0o700)
     try:
         package, work = os.path.join(root, "pkg"), os.path.join(root, "work")
@@ -212,7 +226,28 @@ class Handler(BaseHTTPRequestHandler):
         sys.stderr.write("tool-runner: %s %s\n" % (self.command, self.path))
 
 
+def runs_dir() -> str:
+    """RUNS_DIR: entered, never listed. Ours (outside the container): made 0311. Root's (the container's
+    tmpfs, 1733): left as it is."""
+    os.makedirs(RUNS_DIR, mode=0o311, exist_ok=True)
+    if os.stat(RUNS_DIR).st_uid == os.geteuid():
+        os.chmod(RUNS_DIR, 0o311)
+    return RUNS_DIR
+
+
+def not_dumpable() -> bool:
+    """Linux: /proc/<pid>/environ and /proc/<pid>/mem of this process become unreadable to its children."""
+    if not sys.platform.startswith("linux"):
+        return False
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    return libc.prctl(4, 0, 0, 0, 0) == 0  # PR_SET_DUMPABLE, 0
+
+
 def main():
+    if sys.platform.startswith("linux") and not not_dumpable():
+        sys.exit("could not mark the tool-runner process as not dumpable")
     if len(os.getenv("TOOL_RUNNER_TOKEN", "")) < 32:
         sys.exit("TOOL_RUNNER_TOKEN must be set (32+ characters, the same in the app)")
     if os.geteuid() == 0:

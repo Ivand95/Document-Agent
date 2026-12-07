@@ -21,6 +21,20 @@ def _plain_filename(value: str, what: str) -> str:
     return value
 
 
+# Addresses no MCP server lives at: the cloud metadata service (169.254.169.254 and the rest of
+# link-local), multicast, "any" and reserved ranges
+def _forbidden_address(host: str) -> bool:
+    try:
+        address = ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return (address.is_link_local or address.is_multicast or address.is_unspecified or address.is_reserved
+            or getattr(address, "ipv4_mapped", None) is not None and _forbidden_address(str(address.ipv4_mapped)))
+
+
+HOSTNAME = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
+
+
 def _local_host(host: str) -> bool:
     """localhost, a loopback/private address, or a single-label name (a container on the same network)."""
     if host in ("localhost",) or "." not in host and ":" not in host:
@@ -44,6 +58,20 @@ class MCPConfig(BaseModel):
     rate_per_minute: int = Field(60, ge=1, le=1000)
     # Name of a read-only guard in capabilities/guards.py for this server's arguments (WP7/WP8)
     guard: str | None = Field(None, pattern=r"^[a-z][a-z0-9_]{1,40}$")
+    # Other hosts the client may reach besides the URL's (e.g. the OAuth authorization server); every
+    # request, redirects and OAuth discovery included, is checked against these (WP16)
+    extra_hosts: list[str] = Field(default_factory=list, max_length=5)
+
+    @field_validator("extra_hosts")
+    @classmethod
+    def plain_hosts(cls, value: list[str]) -> list[str]:
+        hosts = []
+        for host in value:
+            host = host.strip().lower().rstrip(".")
+            if not HOSTNAME.match(host) or _forbidden_address(host):
+                raise ValueError(f"extra_hosts: {host!r} no es un nombre de host (sin esquema, puerto ni ruta)")
+            hosts.append(host)
+        return sorted(set(hosts))
 
     @field_validator("args")
     @classmethod
@@ -60,6 +88,8 @@ class MCPConfig(BaseModel):
             parts = urlsplit(self.url)
             if parts.scheme not in ("https", "http") or not parts.hostname:
                 raise ValueError("url debe ser una URL http(s) completa")
+            if _forbidden_address(parts.hostname):
+                raise ValueError("url no puede apuntar a una dirección link-local, multicast o reservada")
             if parts.username or parts.password:
                 raise ValueError("url no puede llevar usuario ni contraseña: usa el secreto de la conexión")
             if parts.scheme == "http" and not _local_host(parts.hostname):
@@ -70,8 +100,8 @@ class MCPConfig(BaseModel):
             if not self.command:
                 raise ValueError("command es obligatorio para stdio")
             _plain_filename(self.command, "command")
-            if self.url:
-                raise ValueError("url solo se usa con streamable_http")
+            if self.url or self.extra_hosts:
+                raise ValueError("url y extra_hosts solo se usan con streamable_http")
         return self
 
 

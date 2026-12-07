@@ -1,10 +1,11 @@
 """Values the registry accepts, and the rules about secrets in configuration."""
 import re
 
-KINDS = ("tool", "skill", "cli", "mcp", "prompt_tool", "code_tool")
+KINDS = ("tool", "skill", "cli", "mcp", "prompt_tool", "code_tool", "sql")
 # Kinds an admin registers by hand from the API today. Native tools come from code (synced at start-up);
-# skills are uploaded (WP13); prompt and code tools are built in their own editors (WP4b).
-CREATABLE_KINDS = ("mcp", "cli")
+# skills are uploaded (WP13); prompt and code tools are built in their own editors (WP4b). SQL databases
+# (WP9) are registered here too.
+CREATABLE_KINDS = ("mcp", "cli", "sql")
 RISKS = ("read", "write", "financial")
 # Ordered from least to most restricted
 DATA_CLASSES = ("public", "internal", "sensitive")

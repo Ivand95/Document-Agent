@@ -35,7 +35,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 from typing_extensions import TypedDict
 
-from agents.common import data_classes
+from agents.common import data_classes, prompts
 from agents.documents import graph as documents
 from agents.reports import graph as reports
 from attachments import context as attachment_context
@@ -56,8 +56,15 @@ NO_MODEL = ("No tienes un modelo disponible para el asistente con estos datos. P
             "asigne uno.")
 FAILED = "Lo siento, tuve un problema al entender tu mensaje. Intenta de nuevo en unos minutos."
 
-ROUTE_PROMPT = """Eres el asistente interno de Cooperativa Barcelona (CoopBarcelona). Hoy es {today} (zona \
-horaria de la cooperativa). Decide qué hacer con el último mensaje del usuario.
+# The editable part (WP14, agents/common/prompts.py): version 1 of this agent's instructions. Used by the
+# router, which also writes the replies to greetings and the clarifying questions; the documents and reports
+# paths use those agents' own instructions.
+INSTRUCTIONS = """Eres el asistente interno de Cooperativa Barcelona (CoopBarcelona)."""
+
+# Fixed: what the router decides and the fields the code reads
+ROUTE_PROMPT = """
+
+Hoy es {today} (zona horaria de la cooperativa). Decide qué hacer con el último mensaje del usuario.
 
 Lo que puedes hacer en esta conversación:
 {paths}
@@ -90,6 +97,16 @@ CLARIFY_CHAT = ('"clarify" si falta algo imprescindible y no se puede suponer ra
 
 NO_REPORT_FIELDS = ("- skill, period_preset, since, until, format: vacíos; metrics: lista vacía (no hay informes en "
                     "esta conversación).")
+
+
+def _prompt_preview(text: str) -> str:
+    paths = "\n".join([DOCUMENTS_PATH, REPORTS_PATH.format(sources="(las herramientas y skills del usuario)")])
+    return text + ROUTE_PROMPT.format(today="(fecha de hoy)", paths=paths, attachments="(los adjuntos)",
+                                      intents="(las opciones del usuario)", plan_fields=reports.plan_fields()) \
+        + prompt_safety.UNTRUSTED_RULE
+
+
+prompts.register(AGENT_KEY, INSTRUCTIONS, _prompt_preview)
 
 
 def route_schema(intents: list[str]) -> dict:
@@ -201,7 +218,8 @@ async def route(state: AssistantState, config: RunnableConfig = None):
                                  attachments=reports.attachment_names(attachments),
                                  intents=" | ".join(f'"{i}"' for i in [*intents, "clarify", "chat"]) + ". " + rules,
                                  plan_fields=reports.plan_fields() if "reports" in paths else NO_REPORT_FIELDS)
-    messages = [{"role": "system", "content": prompt + prompt_safety.UNTRUSTED_RULE}, *reports._history(state)]
+    system = prompts.for_run(AGENT_KEY, config) + prompt + prompt_safety.UNTRUSTED_RULE
+    messages = [{"role": "system", "content": system}, *reports._history(state)]
     try:
         result = await agent_models.chat(access, agent, model, messages, data_class,
                                          json_schema=route_schema(intents))

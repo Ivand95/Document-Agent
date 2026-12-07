@@ -57,6 +57,11 @@ DEFAULTS.update({
     "llm_usage": lambda: {"at": _now(), "user_id": None, "agent_key": None, "capability_key": None, "tokens_in": 0,
                           "tokens_out": 0, "cost_usd": None, "cost_source": None, "outcome": "ok"},
 })
+DEFAULTS["agent_prompt_versions"] = lambda: {
+    "id": str(uuid.uuid4()), "role_addenda": {}, "starter_prompts": [], "notes": None, "source": "admin",
+    "created_by_user": None, "created_at": _now(),
+}
+DEFAULTS["agent_prompt_active"] = lambda: {"activated_at": _now()}
 UNIQUE = {
     "capabilities": [("key",)],
     "capability_operations": [("capability_id", "operation")],
@@ -66,6 +71,8 @@ UNIQUE = {
     "user_admin_departments": [("user_id", "department")],
     "code_tool_versions": [("capability_id", "version")],
     "skill_versions": [("capability_id", "version")],
+    "agent_prompt_versions": [("agent_key", "version")],
+    "agent_prompt_active": [("agent_key",)],
 }
 NOT_NULL = {"llm_models": ("enabled", "available", "max_data_class", "routing", "supports_tools")}
 CASCADE = {"capabilities": [("capability_operations", "capability_id"), ("connections", "capability_id"),

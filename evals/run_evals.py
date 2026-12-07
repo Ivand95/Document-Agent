@@ -4,6 +4,7 @@
     uv run python evals/run_evals.py --ids nomina-afiliacion,smalltalk
     uv run python evals/run_evals.py --label after-rerank --judge
     uv run python evals/run_evals.py --compare evals/results/<previous>.json
+    uv run python evals/run_evals.py --prompt-version <uuid>   # a saved documents prompt version (WP14)
 
 It calls OpenAI and Supabase (a few cheap requests per case). Case fields (JSONL):
   id, question | turns[], department, position
@@ -88,11 +89,13 @@ async def judge(question, reference, answer):
     return (await llm.chat_json(prompt, "judge", schema, model=llm.CHAT_MODEL))["correct"]
 
 
-async def run_case(graph, case, use_judge):
+async def run_case(graph, case, use_judge, prompt=None):
     from langchain_core.messages import HumanMessage
 
     turns = case.get("turns") or [case["question"]]
     config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+    if prompt is not None:  # a version to test instead of the active one (no roles: the evals have none)
+        config["configurable"].update({"prompt_version": prompt, "prompt_roles": []})
     started = time.time()
     for question in turns:
         result = await graph.ainvoke(
@@ -155,15 +158,25 @@ async def main():
     parser.add_argument("--label", default="run")
     parser.add_argument("--judge", action="store_true", help="LLM-check answers against reference_answer")
     parser.add_argument("--compare", help="previous results file")
+    parser.add_argument("--prompt-version", help="id of a saved documents prompt version to test (default: the active one)")
     args = parser.parse_args()
 
+    from agents.common import prompts
     from agents.documents.graph import app_graph
+
+    prompt = None
+    if args.prompt_version:
+        row = prompts.get_version(args.prompt_version)
+        if row is None or row["agent_key"] != "documents":
+            sys.exit("--prompt-version: no documents prompt version with that id")
+        prompt = prompts.from_row(row)
+        print(f"Prompt: documents version {prompt.version}")
 
     cases = load_cases(args.cases, set(args.ids.split(",")) if args.ids else None)
     results = []
     for case in cases:
         try:
-            run = await run_case(app_graph, case, args.judge)
+            run = await run_case(app_graph, case, args.judge, prompt)
             checks = score_case(case, run)
             results.append({"id": case["id"], "checks": checks, "passed": all(checks.values()),
                             "seconds": run["seconds"], "sources": run["sources"],
@@ -179,7 +192,8 @@ async def main():
     out_dir = ROOT / "results"
     out_dir.mkdir(exist_ok=True)
     out = out_dir / f"{datetime.now():%Y%m%d-%H%M%S}_{args.label}.json"
-    out.write_text(json.dumps({"config": snapshot_config(), "results": results}, ensure_ascii=False, indent=2))
+    config = {**snapshot_config(), "prompt_version": prompt.version if prompt else "active"}
+    out.write_text(json.dumps({"config": config, "results": results}, ensure_ascii=False, indent=2))
     print(f"\nSaved {out}")
 
 

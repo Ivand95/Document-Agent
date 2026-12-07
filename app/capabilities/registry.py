@@ -25,7 +25,7 @@ log = logging.getLogger("capabilities")
 
 CACHE_SECONDS = float(os.getenv("CAPABILITY_CACHE_SECONDS", "30"))
 CAPABILITY_FIELDS = "id,key,kind,name,description,enabled,risk,data_class,config,version"
-OPERATION_FIELDS = "capability_id,operation,description,enabled,read_only,arg_schema,limits,command"
+OPERATION_FIELDS = "capability_id,operation,description,enabled,read_only,arg_schema,limits,command,sql"
 # Everything but the ciphertext: the API never sees it
 CONNECTION_FIELDS = (
     "id,capability_id,name,auth_type,config,scopes,secret_updated_at,status,status_detail,last_check_at,"
@@ -43,6 +43,7 @@ class Operation:
     arg_schema: dict = field(default_factory=lambda: {"type": "object"})
     limits: dict = field(default_factory=dict)
     command: tuple | None = None  # CLI: the command template (WP6)
+    sql: dict | None = None  # SQL: what the operation runs (capabilities/sql/service.py, WP9)
 
 
 @dataclass(frozen=True)
@@ -84,7 +85,7 @@ def _operation(row) -> Operation:
         capability_id=row["capability_id"], operation=row["operation"], description=row.get("description") or "",
         enabled=bool(row.get("enabled")), read_only=bool(row.get("read_only")),
         arg_schema=row.get("arg_schema") or {"type": "object"}, limits=row.get("limits") or {},
-        command=tuple(row["command"]) if row.get("command") else None,
+        command=tuple(row["command"]) if row.get("command") else None, sql=row.get("sql") or None,
     )
 
 
@@ -241,7 +242,7 @@ def delete_capability(capability_id) -> bool:
 
 
 def add_operation(capability_id, operation: str, description: str, arg_schema: dict, limits: dict,
-                  read_only: bool, by: str, command: list | None = None) -> dict:
+                  read_only: bool, by: str, command: list | None = None, sql: dict | None = None) -> dict:
     arg_schema = validate_arg_schema(arg_schema)
     values = {
         "capability_id": str(capability_id), "operation": operation, "description": description or "",
@@ -250,16 +251,18 @@ def add_operation(capability_id, operation: str, description: str, arg_schema: d
     }
     if command is not None:
         values["command"] = validate_command(command, arg_schema)
+    if sql is not None:  # checked by capabilities/sql/service.py, which builds it
+        values["sql"] = sql
     row = _db().table("capability_operations").insert(values).execute().data[0]
     invalidate()
     return row
 
 
 def update_operation(capability_id, operation: str, changes: dict, by: str) -> dict | None:
-    """changes: any of enabled, read_only, description, arg_schema, limits, command (the API decides which
-    ones each kind allows). A command is checked against the (new or current) argument schema, and a new
-    schema against the current command."""
-    allowed = {"enabled", "read_only", "description", "arg_schema", "limits", "command"}
+    """changes: any of enabled, read_only, description, arg_schema, limits, command, sql (the API decides
+    which ones each kind allows). A command is checked against the (new or current) argument schema, and a
+    new schema against the current command. An SQL definition is checked by capabilities/sql/service.py."""
+    allowed = {"enabled", "read_only", "description", "arg_schema", "limits", "command", "sql"}
     unknown = set(changes) - allowed
     if unknown:
         raise ValueError(f"No se puede cambiar: {', '.join(sorted(unknown))}")

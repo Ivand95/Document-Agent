@@ -40,7 +40,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 from typing_extensions import TypedDict
 
-from agents.common import data_classes
+from agents.common import data_classes, prompts
 from agents.reports import render as report_render
 from agents.reports import results
 from attachments import context as attachment_context
@@ -121,8 +121,13 @@ PLAN_SCHEMA = {
     "additionalProperties": False,
 }
 
-ACT_PROMPT = """Eres el asistente de informes de Cooperativa Barcelona (CoopBarcelona). Preparas informes con \
-las herramientas disponibles.
+# The editable part (WP14, agents/common/prompts.py): version 1 of this agent's instructions. Used while the
+# tools are called and the report is written.
+INSTRUCTIONS = """Eres el asistente de informes de Cooperativa Barcelona (CoopBarcelona). Preparas informes con \
+las herramientas disponibles."""
+
+# Fixed: the plan and the tool loop
+ACT_PROMPT = """
 
 Plan:
 - Periodo: {period}
@@ -537,17 +542,31 @@ def keep_attachments(access, attachments) -> dict[str, str]:
     return kept
 
 
-def _act_messages(state, access, session_off, max_calls, attachment_parts=None) -> list[dict]:
+def act_system(instructions: str, period: str, metrics: str, fmt: str, max_calls: int, skill: str = "") -> str:
+    """Instructions (editable) → plan and tool rules → skill → safety base (fixed, last)."""
+    return (instructions + ACT_PROMPT.format(period=period, metrics=metrics, fmt=fmt, max_calls=max_calls) + skill
+            + prompt_safety.UNTRUSTED_RULE)
+
+
+def _prompt_preview(text: str) -> str:
+    return act_system(text, "(el periodo del plan)", "(los datos pedidos)", "(el formato pedido)", 12)
+
+
+prompts.register(AGENT_KEY, INSTRUCTIONS, _prompt_preview)
+
+
+def _act_messages(state, access, session_off, max_calls, attachment_parts=None, config=None) -> list[dict]:
     plan_ = state["plan"]
-    system = ACT_PROMPT.format(period=_period_text(_period(plan_)), metrics=", ".join(plan_.get("metrics") or [])
-                               or "los que pida el usuario", fmt=plan_.get("format") or "no indicado",
-                               max_calls=max_calls)
+    skill = ""
     if state.get("skill"):
         loaded = skills.load(access, state["skill"], state["model"], session_off)
-        system += SKILL_SECTION.format(name=loaded["skill"].name, version=loaded["skill"].version,
-                                       read_tool=skills.READ_SKILL_FILE, instructions=loaded["instructions"])
+        skill = SKILL_SECTION.format(name=loaded["skill"].name, version=loaded["skill"].version,
+                                     read_tool=skills.READ_SKILL_FILE, instructions=loaded["instructions"])
+    system = act_system(prompts.for_run(AGENT_KEY, config), _period_text(_period(plan_)),
+                        ", ".join(plan_.get("metrics") or []) or "los que pida el usuario",
+                        plan_.get("format") or "no indicado", max_calls, skill)
     history = _history(state)
-    messages = [{"role": "system", "content": system + prompt_safety.UNTRUSTED_RULE}, *history[:-1]]
+    messages = [{"role": "system", "content": system}, *history[:-1]]
     if attachment_parts:
         messages.append({"role": "user", "content": attachment_parts})  # data, right before the question
     return [*messages, *history[-1:]]
@@ -571,7 +590,7 @@ async def act(state: ReportState, config: RunnableConfig = None):
         parts, _ = await asyncio.to_thread(attachment_context.build, attachments, state["messages"][-1].content,
                                            agent_models.supports_vision(model), kept)
     try:
-        messages = _act_messages(state, access, session_off, max_calls, parts)
+        messages = _act_messages(state, access, session_off, max_calls, parts, config)
     except skills.SkillError:
         return _finish(FAILED)
     names = {s.capability_key: s.description.split(":", 1)[0] for s in specs.values()}

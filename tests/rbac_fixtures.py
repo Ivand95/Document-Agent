@@ -20,6 +20,7 @@ from capabilities import registry  # noqa: E402
 from providers import registry as model_registry  # noqa: E402
 from providers import usage as model_usage  # noqa: E402
 from providers import agent_models  # noqa: E402
+from agents.common import prompts as agent_prompts  # noqa: E402
 from core import security  # noqa: E402
 from rbac import service  # noqa: E402
 from users import service as users_service  # noqa: E402
@@ -43,7 +44,7 @@ ROLES_SEED = re.compile(r"insert into @@schema@@\.roles \(key, name, description
 
 # Every registry reads an empty in-memory database unless a test installs FakeRBAC with its own
 registry._db = model_registry._db = model_usage._db = code_tools_service._db = skills_service._db = FakeDB()
-conversation_service._db = report_service._db = FakeDB()
+conversation_service._db = report_service._db = agent_prompts._db = FakeDB()
 _default_bucket = FakeBucket()
 conversation_files._bucket = report_service._bucket = lambda: _default_bucket
 model_usage.SYNCHRONOUS = True
@@ -221,7 +222,7 @@ class FakeRBAC:
         patchers = [mock.patch.object(service, n, getattr(self, n)) for n in ("load_policy", "load_subject")]
         patchers.append(mock.patch.object(audit, "record", self.record))
         for module in (registry, model_registry, model_usage, users_service, service, code_tools_service,
-                       skills_service, conversation_service, report_service, agent_models):
+                       skills_service, conversation_service, report_service, agent_models, agent_prompts):
             patchers.append(mock.patch.object(module, "_db", self.db))
         self.bucket = FakeBucket()
         patchers.append(mock.patch.object(conversation_files, "_bucket", lambda: self.bucket))
@@ -230,6 +231,8 @@ class FakeRBAC:
         for patcher in patchers:
             patcher.start()
             testcase.addCleanup(patcher.stop)
+        agent_prompts.invalidate()
+        testcase.addCleanup(agent_prompts.invalidate)
         service.invalidate()
         registry.invalidate()
         model_registry.invalidate()
