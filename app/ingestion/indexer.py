@@ -259,15 +259,11 @@ def scheduled_indexing(force=False, limit=None, folder_path=None, should_continu
     for path in indexed:
         syncer.commit(path)
 
-    # 4. Drop chunks of files removed or moved in SharePoint
-    deleted = syncer.apply_removals(indexer.delete_file)
-
     return {
         "synced": len(updated_files),
         "indexed": len(indexed),
         "failed": len(updated_files) - len(indexed) - indexer.deferred + syncer.download_failures,
         "deferred": indexer.deferred,
-        "deleted": deleted,
     }
 
 

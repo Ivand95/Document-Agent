@@ -14,5 +14,10 @@ class FoldersRequest(BaseModel):
 
 
 class RunRequest(BaseModel):
-    # now: load the pending files at the next check (minutes); night: wait for the nightly window
-    mode: Literal["now", "night"]
+    kind: Literal["docs", "audio"]
+    paths: Optional[List[str]] = Field(None, max_length=5)  # None: the next batch of pending files
+
+
+class ResetRequest(BaseModel):
+    kind: Literal["docs", "audio"]
+    paths: List[str] = Field(..., min_length=1, max_length=200)

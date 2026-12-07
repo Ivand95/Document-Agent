@@ -58,3 +58,6 @@ docs/
 # Python bytecode
 __pycache__/
 .superpowers/
+
+# Local Supabase stack (docker, contains secrets)
+docker/

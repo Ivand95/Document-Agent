@@ -27,8 +27,27 @@ export interface TargetReport {
   indexed: number;
   pending: number;
   orphans: number;
-  pending_files: string[];
+  missing?: number;
+  status_skipped?: string;
   folders?: Record<string, { remote: number; indexed: number; pending: number; orphans: number }>;
+}
+
+export type IngestionKind = "docs" | "audio";
+
+export interface PendingFolder {
+  folder: string;
+  pending: number;
+  blocked: number;
+}
+
+export interface PendingFile {
+  path: string;
+  name: string;
+  folder: string;
+  remote_modified: string | null;
+  failures: number;
+  last_error: string | null;
+  blocked: boolean;
 }
 
 export interface IngestionReport {
@@ -43,9 +62,16 @@ export interface IngestionReport {
     mode: string;
     started_at: string;
     finished_at: string;
-    results: Record<string, unknown>;
+    results: {
+      batches?: number;
+      indexed?: number;
+      failed_batches?: number;
+      failed_files?: unknown;
+      stopped?: "repeated_failures" | "window_closed" | null;
+      setup_error?: string | null;
+    };
   } | null;
-  run_request: { mode: string } | null;
+  run_request: { mode: "batch" | "now"; kind?: IngestionKind; paths?: string[] | null } | null;
   report_requested: boolean;
   window: IngestionWindow;
 }
@@ -69,5 +95,34 @@ export const getIngestionReport = (token: string) =>
 export const refreshIngestionReport = (token: string) =>
   http.post("/admin/ingestion/report/refresh", null, bearer(token));
 
-export const requestIngestionRun = (token: string, mode: "now" | "night") =>
-  http.post("/admin/ingestion/run", { mode }, bearer(token));
+export const PENDING_PAGE_SIZES = [5, 10, 25, 50, 100];
+export const PENDING_PAGE_SIZE = 5;
+
+export const getPendingFolders = (token: string, kind: IngestionKind) =>
+  http.get<{ folders: PendingFolder[] }>("/admin/ingestion/pending/folders", {
+    ...bearer(token),
+    params: { kind },
+  });
+
+export const getPendingFiles = (
+  token: string,
+  kind: IngestionKind,
+  offset: number,
+  q: string,
+  limit: number = PENDING_PAGE_SIZE,
+) =>
+  http.get<{ total: number; items: PendingFile[] }>("/admin/ingestion/pending/files", {
+    ...bearer(token),
+    params: { kind, offset, limit, q },
+  });
+
+export const resetPendingFailures = (token: string, kind: IngestionKind, paths: string[]) =>
+  http.post<{ reset: number }>("/admin/ingestion/pending/reset", { kind, paths }, bearer(token));
+
+/** paths omitted: the server loads the next 5 pending files. */
+export const requestIngestionRun = (token: string, kind: IngestionKind, paths?: string[]) =>
+  http.post<{ queued: number; skipped: number }>(
+    "/admin/ingestion/run",
+    paths ? { kind, paths } : { kind },
+    bearer(token),
+  );

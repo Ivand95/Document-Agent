@@ -20,6 +20,18 @@ def unit_vector(i):
     return "[" + ",".join("1" if j == i else "0" for j in range(DIM)) + "]"
 
 
+class GrantsTest(unittest.TestCase):
+    def test_pending_table_is_granted(self):
+        self.assertIn("ingestion_pending", db_setup.APP_TABLES)
+
+    def test_batch_functions_are_in_the_grant_list(self):
+        import inspect
+
+        src = inspect.getsource(db_setup.apply_grants)
+        for fn in ("set_source_status(text, text[], text)", "ingestion_pending_summary(text)"):
+            self.assertIn(fn, src)
+
+
 class RenderTest(unittest.TestCase):
     def test_placeholders_are_all_replaced(self):
         for path in db_setup.migration_files():
@@ -38,6 +50,12 @@ class RenderTest(unittest.TestCase):
         names = [p.stem for p in db_setup.migration_files()]
         self.assertEqual(names, sorted(names))
         self.assertTrue(names[0].startswith("0001_"))
+
+
+class MigrationFileTest(unittest.TestCase):
+    def test_ingestion_batches_migration_is_present(self):
+        names = [p.stem for p in db_setup.migration_files()]
+        self.assertIn("0020_ingestion_batches", names)
 
 
 class CheckTest(unittest.TestCase):
@@ -198,6 +216,59 @@ class PostgresIntegrationTest(unittest.TestCase):
             self.assertEqual(conv(date="2026-05-09"), [("adios",)])
             self.assertEqual(conv(phone="8091111111"), [("hola",)])
             self.assertEqual(conv(ext="1055", date="2026-05-09"), [])
+
+    def test_missing_chunks_are_hidden_from_search(self):
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            self.fill(c)
+            c.execute(
+                f"update {self.schema}.{self.audio} set metadata = metadata || '{{\"filepath\": \"call-1\"}}'::jsonb "
+                "where content = 'hola'"
+            )
+            conv = lambda: [r[0] for r in c.execute(  # noqa: E731
+                f"select content from {self.schema}.match_conversations(%s::vector) order by content",
+                (unit_vector(0),),
+            )]
+            set_status = lambda kind, paths, status: c.execute(  # noqa: E731
+                f"select {self.schema}.set_source_status(%s, %s::text[], %s)", (kind, paths, status)
+            ).fetchone()[0]
+
+            self.assertEqual(set_status("docs", ["b"], "missing"), 1)
+            self.assertEqual(set_status("audio", ["call-1"], "missing"), 1)
+            self.assertNotIn("soporte", {h[0] for h in self.search(c, 1, threshold=0.5)})
+            self.assertEqual(self.search(c, 1, threshold=0.5), [])
+            self.assertEqual(conv(), ["adios"])
+            since = c.execute(
+                f"select metadata->>'missing_since' from {self.schema}.{self.docs} where metadata->>'filepath' = 'b'"
+            ).fetchone()[0]
+            self.assertIsNotNone(since)
+            set_status("docs", ["b"], "missing")  # keeps the first missing_since
+            self.assertEqual(c.execute(
+                f"select metadata->>'missing_since' from {self.schema}.{self.docs} where metadata->>'filepath' = 'b'"
+            ).fetchone()[0], since)
+
+            self.assertEqual(set_status("docs", ["b"], "active"), 1)
+            self.assertEqual(set_status("audio", ["call-1"], "active"), 1)
+            self.assertEqual([h[0] for h in self.search(c, 1, threshold=0.5)], ["soporte"])
+            self.assertEqual(conv(), ["adios", "hola"])
+            meta = c.execute(
+                f"select metadata from {self.schema}.{self.docs} where metadata->>'filepath' = 'b'"
+            ).fetchone()[0]
+            self.assertNotIn("missing_since", meta)
+            self.assertEqual(meta["source_status"], "active")
+
+    def test_pending_summary_counts_blocked(self):
+        db_setup.apply_migrations(self.dsn)
+        with self.connect() as c:
+            for name, failures in (("a.pdf", 0), ("b.pdf", 1), ("c.pdf", 3)):
+                c.execute(
+                    f"insert into {self.schema}.ingestion_pending (kind, path, folder, name, failures) "
+                    "values ('docs', %s, 'HR', %s, %s)",
+                    (f"HR/{name}", name, failures),
+                )
+            c.execute(f"insert into {self.schema}.ingestion_pending (kind, path, folder, name) values ('audio', 'x', 'HR', 'x')")
+            rows = c.execute(f"select folder, pending, blocked from {self.schema}.ingestion_pending_summary('docs')").fetchall()
+            self.assertEqual(rows, [("HR", 3, 1)])
 
     def test_search_functions_work_with_default_arguments(self):
         db_setup.apply_migrations(self.dsn)

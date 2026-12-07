@@ -67,9 +67,7 @@ def save_folders(items: list, user: str) -> list:
 
 
 def folder_filter(folders: dict):
-    """Predicate on a top-level folder name, or None when nothing was configured (ingest everything)."""
-    if not folders:
-        return None
+    """Predicate on a top-level folder name: only folders marked enabled in the panel pass (none if unconfigured)."""
     return lambda name: folders.get(name, {}).get("enabled", False)
 
 

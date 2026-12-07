@@ -5,16 +5,18 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from api.deps import require, require_non_production
 from core.config import department_options
-from ingestion import ingestion_config
+from ingestion import ingestion_config, pending_store
 from ingestion.indexing_runner import indexing_status, start_indexing
 from ingestion.indexing_window import IndexingWindow
 from ingestion.sharepoint_sync import normalize_folder
 from models.indexing_request import IndexingRequest
-from models.ingestion_admin import FoldersRequest, RunRequest
+from models.ingestion_admin import FoldersRequest, ResetRequest, RunRequest
 from rbac import audit
 
 log = logging.getLogger("main")
@@ -137,20 +139,64 @@ def refresh_ingestion_report(claims: dict = Depends(require_ingestion_admin)):
     return {"status": "requested"}
 
 
+@router.get("/ingestion/pending/folders")
+def pending_folders(kind: Literal["docs", "audio"], _claims: dict = Depends(require_ingestion_admin)):
+    """Folders with pending files and how many of those are blocked by repeated failures."""
+    return {"folders": pending_store.folder_summary(kind)}
+
+
+@router.get("/ingestion/pending/files")
+def pending_files(
+    kind: Literal["docs", "audio"],
+    folder: str | None = None,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=100),
+    q: str | None = None,
+    _claims: dict = Depends(require_ingestion_admin),
+):
+    return pending_store.list_files(kind, folder, offset=offset, limit=limit, query=q)
+
+
+@router.post("/ingestion/pending/reset")
+def reset_pending_failures(request: ResetRequest, claims: dict = Depends(require_ingestion_admin)):
+    """Gives blocked files another chance (failure counter back to zero)."""
+    pending_store.reset_failures(request.kind, request.paths)
+    audit.record(claims, "ingestion.failures_reset", "admin_area", "ingestion",
+                 details={"kind": request.kind, "count": len(request.paths)})
+    return {"reset": len(request.paths)}
+
+
 @router.post("/ingestion/run", status_code=202)
 def request_ingestion_run(request: RunRequest, claims: dict = Depends(require_ingestion_admin)):
-    """now: the indexer loads the pending files at its next check, ignoring the window.
-    night: cancels a pending "now" request; files are loaded in the nightly window."""
-    if request.mode == "now":
-        status = ingestion_config.get_state(ingestion_config.RUN_STATUS) or {}
-        if status.get("running"):
-            raise HTTPException(status_code=409, detail="Ya hay una carga en curso.")
-        ingestion_config.set_state(
-            ingestion_config.RUN_REQUEST,
-            {"mode": "now", "by": claims.get("sub"), "at": datetime.now(timezone.utc).isoformat()},
-        )
-        log.info("Ingestion run requested for now by user %s", claims.get("user_id"))
+    """Asks the indexer for one batch now, ignoring the window: the chosen paths (max 5) or the
+    next pending ones. A stale request of another mode is overwritten."""
+    get = ingestion_config.get_state
+    if (get(ingestion_config.RUN_STATUS) or {}).get("running"):
+        raise HTTPException(status_code=409, detail="Ya hay una carga en curso.")
+    if (get(ingestion_config.RUN_REQUEST) or {}).get("mode") == "batch":
+        raise HTTPException(status_code=409, detail="Ya hay una carga en espera.")
+
+    if request.paths is None:
+        paths = None
+        # queued = what the next batch would take (the indexer picks them when it runs)
+        queued = len(pending_store.next_batch(request.kind))
+        skipped = 0
+        if not queued:
+            raise HTTPException(status_code=422, detail="No hay archivos pendientes")
     else:
-        ingestion_config.clear_state(ingestion_config.RUN_REQUEST)
-    audit.record(claims, "ingestion.run_requested", "admin_area", "ingestion", details={"mode": request.mode})
-    return {"mode": request.mode}
+        if not request.paths or len(set(request.paths)) != len(request.paths):
+            raise HTTPException(status_code=422, detail="Lista de archivos vacía o con duplicados")
+        paths = [f["path"] for f in pending_store.get_files(request.kind, request.paths)]
+        if not paths:
+            raise HTTPException(status_code=422, detail="Ninguno de los archivos sigue pendiente")
+        queued, skipped = len(paths), len(request.paths) - len(paths)
+
+    ingestion_config.set_state(
+        ingestion_config.RUN_REQUEST,
+        {"mode": "batch", "kind": request.kind, "paths": paths, "by": claims.get("sub"),
+         "at": datetime.now(timezone.utc).isoformat()},
+    )
+    log.info("Ingestion batch requested (%s, %d files) by user %s", request.kind, queued, claims.get("user_id"))
+    audit.record(claims, "ingestion.run_requested", "admin_area", "ingestion",
+                 details={"kind": request.kind, "count": queued})
+    return {"queued": queued, "skipped": skipped}

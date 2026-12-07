@@ -52,9 +52,33 @@ $ uv run uvicorn main:app --app-dir app --reload
 
 ```bash
 $ uv run python jobs/indexing.py                          # indexer service (nightly window)
+$ uv run python jobs/indexing.py --once                   # one batch of 5 per kind (docs, audio), then exit
+$ uv run python jobs/indexing.py --full                   # same, but force re-download of that batch
+$ uv run python jobs/indexing.py --report                 # compare SharePoint vs DB (read-only)
 $ PYTHONPATH=app uv run python -m ingestion.indexer       # manual document indexing
 $ PYTHONPATH=app uv run python -m db.db_setup --check     # check the Supabase setup
 ```
+
+### Batch ingestion
+
+Ingestion works in batches of 5 files (`BATCH_SIZE`), docs and audio separately.
+
+- **Window**: the nightly window (`INDEXING_WINDOW_START/END/TZ`) is checked only between batches. A batch
+  that started always finishes, even past the window end.
+- **Per-file failures**: a file that fails or exceeds `INGESTION_FILE_TIMEOUT_SECONDS` (default 1800) stops
+  its batch. Its failure counter is kept per file; after 3 failures the file is blocked until an admin resets
+  it with "Reintentar" in the panel.
+- **Per-run failures**: 3 consecutive failed batches stop the run.
+- **Missing files**: a file that disappears from SharePoint gets `metadata.source_status = 'missing'`
+  (soft delete: excluded from search, restored when the file returns). Guard: if more than 30% of the stored
+  paths would turn missing at once (only when 10 or more paths are stored), nothing is marked.
+- **Panel** (admin ingestion): "Cargar selección" loads the files picked by hand and "Cargar siguientes 5"
+  loads the next 5 pending. Each run takes at most 5 files of one kind.
+- **CLI**: `--once`/`--full` run one batch of 5 per kind. `--report` only reads. `--audio-folder` was removed
+  (folders are chosen in the panel).
+- **Database**: migration 0020 adds the pending-file state (`python -m db.db_setup --apply`).
+- `/admin/indexing/*` (non-production only) is unchanged: it still runs the old full sync and does not
+  delete anything.
 
 ## Access control (RBAC)
 

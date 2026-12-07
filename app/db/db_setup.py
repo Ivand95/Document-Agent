@@ -37,7 +37,7 @@ GRANT_ROLES = [r.strip() for r in os.getenv("DB_GRANT_ROLES", "service_role").sp
 REVOKE_ROLES = ("anon", "authenticated")
 # The app's own tables besides the two search tables
 APP_TABLES = (
-    "ingestion_folders", "ingestion_state", "users",
+    "ingestion_folders", "ingestion_state", "ingestion_pending", "users",
     "roles", "user_roles", "role_mappings", "permissions", "audit_log",
     "capabilities", "capability_operations", "connections",
     "llm_providers", "llm_models", "llm_usage",
@@ -100,6 +100,8 @@ def apply_grants(conn, names):
             sql.Identifier(schema)
         ),
         sql.SQL("{}.set_audio_department(text, text)").format(sql.Identifier(schema)),
+        sql.SQL("{}.set_source_status(text, text[], text)").format(sql.Identifier(schema)),
+        sql.SQL("{}.ingestion_pending_summary(text)").format(sql.Identifier(schema)),
         sql.SQL("{}.upsert_m365_user(text, text, text, text, text, text)").format(sql.Identifier(schema)),
         sql.SQL("{}.set_user_status(uuid, text, text)").format(sql.Identifier(schema)),
     ]
@@ -243,6 +245,9 @@ def check_search_ready(client=global_supabase_client):
         f"table {SUPABASE_SCHEMA}.capability_operations": lambda: schema.table("capability_operations")
         .select("operation,command").limit(1).execute(),
         f"table {SUPABASE_SCHEMA}.llm_models": lambda: schema.table("llm_models").select("id").limit(1).execute(),
+        # Files found in the source and not indexed yet (batch ingestion)
+        f"table {SUPABASE_SCHEMA}.ingestion_pending": lambda: schema.table("ingestion_pending")
+        .select("path").limit(1).execute(),
     }
     problems = []
     for what, call in checks.items():

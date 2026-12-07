@@ -218,6 +218,12 @@
   font-weight: 600;
 }
 
+.admin-table th.admin-num,
+.admin-table td.admin-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 .admin-table select {
   min-width: 190px;
   padding: 6px 8px;
@@ -370,4 +376,48 @@
 
 .admin-page .MuiButton-root.MuiButton-containedError:hover {
   background: #a93226;
+}
+
+/* ---- Cargar pendientes: high-contrast tabs, rows, filter and pagination (readable in dark mode) ---- */
+.admin-batch .MuiTab-root {
+  color: var(--chat-text);
+  opacity: 1;
+  border-radius: var(--chat-radius-sm) var(--chat-radius-sm) 0 0;
+}
+
+.admin-batch .MuiTab-root.Mui-selected {
+  color: #fff;
+  background: var(--chat-accent);
+}
+
+.admin-batch .MuiTabs-indicator {
+  background: var(--chat-accent);
+}
+
+.admin-batch .admin-table th,
+.admin-batch .admin-table td,
+.admin-batch .admin-muted {
+  color: var(--chat-text);
+}
+
+.admin-batch .MuiCheckbox-root {
+  color: var(--chat-text);
+}
+
+.admin-batch .MuiCheckbox-root.Mui-checked {
+  color: var(--admin-link);
+}
+
+.admin-batch .MuiOutlinedInput-root,
+.admin-batch .MuiSelect-icon {
+  color: var(--chat-text);
+}
+
+.admin-batch .MuiOutlinedInput-notchedOutline {
+  border-color: var(--chat-text-muted);
+}
+
+.admin-batch .MuiInputBase-input::placeholder {
+  color: var(--chat-text-muted);
+  opacity: 1;
 }
