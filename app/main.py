@@ -18,6 +18,7 @@ from api import conversations as chat_conversations  # noqa: E402
 from api import reports as report_files  # noqa: E402
 from api.internal import code_tools as internal_code_tools  # noqa: E402
 from api.admin import agent_models as admin_agent_models  # noqa: E402
+from api.admin import agent_prompts as admin_agent_prompts  # noqa: E402
 from api.admin import audit as admin_audit  # noqa: E402
 from api.admin import capabilities as admin_capabilities  # noqa: E402
 from api.admin import code_tools as admin_code_tools  # noqa: E402
@@ -34,6 +35,7 @@ from conversations import manager as conversation_manager, service as conversati
 from agents.reports import render as report_render  # noqa: E402
 from reports import generator as report_generator, service as report_service  # noqa: E402
 from capabilities.skills.service import sync_builtin as sync_builtin_skills  # noqa: E402
+from agents.common import prompts as agent_prompts  # noqa: E402
 from core.security import frontend_origins, is_production, validate_settings  # noqa: E402
 from db.db_setup import ensure_database  # noqa: E402
 from integrations.m365 import validate_tenant  # noqa: E402
@@ -53,6 +55,7 @@ async def lifespan(_app: FastAPI):
     await asyncio.to_thread(sync_native_tools_safely)
     # Skills shipped in capabilities/skills/builtin/ too (new ones disabled)
     await asyncio.to_thread(sync_builtin_skills_safely)
+    await asyncio.to_thread(sync_agent_prompts_safely)
     # Importing the agents (LangGraph, clients) takes seconds: do it now, not on the first question
     warm_up = asyncio.create_task(chat.warm_up_graphs())
     # Chat conversations: idle ones sleep (leave memory), unused ones are deleted (conversations/)
@@ -86,6 +89,17 @@ def sync_builtin_skills_safely():
         sync_builtin_skills()
     except Exception:
         log.exception("Could not sync the built-in skills into the capability registry")
+
+
+def sync_agent_prompts_safely():
+    """Stores each agent's built-in wording as a prompt version (WP14). If it fails, the agents use the
+    wording in the code until the next start."""
+    try:
+        added = agent_prompts.sync_builtin()
+        if added:
+            log.info("Built-in prompt versions added for: %s", ", ".join(added))
+    except Exception:
+        log.exception("Could not sync the agents' built-in prompts")
 
 
 app = FastAPI(lifespan=lifespan)
@@ -122,6 +136,7 @@ app.include_router(admin_capabilities.router)
 app.include_router(admin_code_tools.router)
 app.include_router(admin_models.router)
 app.include_router(admin_agent_models.router)
+app.include_router(admin_agent_prompts.router)
 app.include_router(admin_prompt_tools.router)
 app.include_router(admin_skills.router)
 app.include_router(me.router)

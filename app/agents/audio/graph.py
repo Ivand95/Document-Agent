@@ -9,11 +9,12 @@ from typing_extensions import TypedDict
 
 from langchain_core.documents import Document
 from langchain_core.messages import BaseMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import StateGraph, END
 
 from core import llm, prompt_safety
-from agents.common import rag
+from agents.common import prompts, rag
 from core.config import (
     AUDIO_MATCH_THRESHOLD,
     RETRIEVAL_CANDIDATES,
@@ -25,7 +26,8 @@ from core.config import (
 
 log = logging.getLogger("audio_agent")
 
-SYSTEM_PROMPT = """Eres un analista de calidad de servicio de Cooperativa Barcelona. \
+# The editable part (WP14, agents/common/prompts.py): version 1 of this agent's instructions
+INSTRUCTIONS = """Eres un analista de calidad de servicio de Cooperativa Barcelona. \
 Respondes preguntas sobre llamadas telefónicas usando SOLO las transcripciones de <llamadas>.
 
 Reglas:
@@ -37,11 +39,25 @@ o servicios) y quién es el Cliente (solicita ayuda o información).
 inventes otras. Para varias llamadas, compáralas o agrégalas indicando de cuáles hablas.
 5. Si <llamadas> no contiene la información, responde "No encontré esa información en las conversaciones disponibles." \
 y no inventes. Si hay información parcial, preséntala indicando que es parcial.
-6. Si el mensaje es un saludo o charla casual, responde de forma breve y amable, sin citar llamadas.
-7. En "used_sources" lista los id de las <llamada id="N"> que realmente usaste (vacío si ninguna).
-8. En "action_items" lista las tareas pendientes mencionadas en esas llamadas (vacío si no hay).
-9. En "tags" incluye de 2 a 5 palabras clave del tema."""
-SYSTEM_PROMPT += prompt_safety.UNTRUSTED_RULE
+6. Si el mensaje es un saludo o charla casual, responde de forma breve y amable, sin citar llamadas."""
+
+# Fixed: the fields the code reads
+FORMAT_RULES = """
+
+Formato de la respuesta:
+- En "used_sources" lista los id de las <llamada id="N"> que realmente usaste (vacío si ninguna).
+- En "action_items" lista las tareas pendientes mencionadas en esas llamadas (vacío si no hay).
+- En "tags" incluye de 2 a 5 palabras clave del tema."""
+
+
+def system_prompt(instructions: str) -> str:
+    """Instructions (editable) → format rules → safety base (fixed, last)."""
+    return instructions + FORMAT_RULES + prompt_safety.UNTRUSTED_RULE
+
+
+SYSTEM_PROMPT = system_prompt(INSTRUCTIONS)
+AGENT_KEY = "audio"
+prompts.register(AGENT_KEY, INSTRUCTIONS, system_prompt)
 
 ANSWER_SCHEMA = {
     "type": "object",
@@ -242,12 +258,12 @@ def retrieve_conversations(state: AgentState):
     return {"context": docs}
 
 
-async def generate_answer(state: AgentState):
+async def generate_answer(state: AgentState, config: RunnableConfig = None):
     docs = state.get("context", [])
     calls = format_calls(docs) or "<llamadas>\n(No se encontraron llamadas relevantes.)\n</llamadas>"
     history = rag.to_openai_messages(rag.trim_history(state["messages"]))
     # The retrieved text travels as data in its own message, right before the user's question
-    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    messages = [{"role": "system", "content": system_prompt(prompts.for_run(AGENT_KEY, config))}]
     messages += history[:-1]
     messages += [{"role": "user", "content": calls}, history[-1]]
 

@@ -408,6 +408,31 @@ report fields; `chat`) and `models`. Attachments work on both paths; the reports
 report turns only. Saved conversations use the agent key `assistant`; documents and reports conversations
 saved earlier stay on `/ws/chat` and `/ws/chat/reports`.
 
+## Agent prompts
+
+Admins (admin area `agent_prompts`, role `admin`; migration 0021) edit the instructions of each agent
+(`documents`, `reports`, `assistant`, `audio`) at `/admin/agent-prompts`. Only the wording is editable:
+persona, tone and domain rules, extra instructions per role (`role_addenda`: `{"<role key>": "<text>"}`)
+and the starter prompts the chat shows as buttons (`starter_prompts`: `["...", {"text": "...", "roles":
+["manager"]}]`, no roles = everyone). The system prompt is always put together in code in this order:
+instructions → the user's role addenda → the agent's fixed rules (the JSON fields the code reads, the
+report plan and tool loop, the attachment rules) → skills → the safety rules, last. Version 1 of each
+agent is the wording in the code, stored at start-up, so nothing changes until an admin activates another
+version.
+- `POST /admin/agent-prompts/{agent}/versions` saves a new version (inactive unless `activate: true`); a
+  version never changes afterwards.
+- `GET /admin/agent-prompts/versions/{id}/preview?roles=manager` shows the whole system prompt and the
+  starter prompts for those roles.
+- `POST /admin/agent-prompts/versions/{id}/try` (`{"message": "..."}`) answers one question with that
+  version, as the admin (their permissions, models, data and limits), without saving a conversation.
+- `POST /admin/agent-prompts/versions/{id}/activate` makes it active (an earlier version: a rollback).
+  Running chats pick it up within `CAPABILITY_CACHE_SECONDS`.
+- `uv run python evals/run_evals.py --prompt-version <id>` runs the golden questions with a documents
+  version before activating it.
+Creating, trying and activating are audited (`agent_prompt.*`; never the question). Users get their
+starter prompts from `GET /me/starter-prompts` (per agent they may use). If the database can't be read,
+the agents use the wording in the code.
+
 ## Running Agent in the console:
 
 ```bash

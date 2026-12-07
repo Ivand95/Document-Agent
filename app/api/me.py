@@ -5,6 +5,8 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 
+from agents.common import prompts as agent_prompts
+from api import chat
 from api.deps import get_access
 from capabilities import gateway
 from capabilities.skills import runtime as skills
@@ -43,6 +45,18 @@ def my_skills(access: Access = Depends(get_access)):
     user): name, description and output formats, for the UI."""
     return {"skills": [{"key": s.key, "name": s.name, "description": s.description, "version": s.version,
                         "output_formats": list(s.output_formats)} for s in skills.available(access)]}
+
+
+@router.get("/starter-prompts")
+def my_starter_prompts(access: Access = Depends(get_access)):
+    """The suggested questions to show as buttons, per agent this user may use (WP14): the active prompt
+    version's starter prompts for everyone plus those for the user's roles."""
+    roles = access.role_keys
+    out = {}
+    for agent in agent_prompts.AGENTS:
+        if chat.agent_allowed(access, agent):
+            out[agent] = agent_prompts.starters_for(agent, roles)
+    return {"starter_prompts": out}
 
 
 AgentKey = Literal["documents", "reports"]
