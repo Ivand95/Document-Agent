@@ -139,6 +139,16 @@ def register_check(kind: str, check: Callable[[Access, Capability], None]) -> No
     KIND_CHECKS[kind] = check
 
 
+# Extra checks per kind on one operation: check(access, capability, operation, constraints) raises
+# CapabilityError (e.g. SQL: free queries need a feature). Also run when the tool list is built, so the
+# model never sees an operation the user can't call.
+OPERATION_CHECKS: dict[str, Callable[[Access, Capability, Operation, dict], None]] = {}
+
+
+def register_operation_check(kind: str, check: Callable[[Access, Capability, Operation, dict], None]) -> None:
+    OPERATION_CHECKS[kind] = check
+
+
 def reader_allows(reader: str, data_class: str) -> bool:
     """Whether the model `reader` ("provider:model") may read data of this class."""
     limit = model_registry.reader_max_data_class(reader)
@@ -167,6 +177,9 @@ def authorize(access: Access, capability_key: str, operation: str, snap=None, re
     kind_check = KIND_CHECKS.get(capability.kind)
     if kind_check is not None:
         kind_check(access, capability)
+    operation_check = OPERATION_CHECKS.get(capability.kind)
+    if operation_check is not None:
+        operation_check(access, capability, op, decision.constraints)
     if reader is not None and not reader_allows(reader, capability.data_class):
         raise CapabilityError("reader", f"{capability.data_class} -> {reader}")
     return Authorized(capability, op, decision.constraints)
@@ -345,7 +358,7 @@ async def call(access: Access, claims: dict, capability_key: str, operation: str
         ctx = native.ToolContext(user_id=access.user_id, capability_key=capability_key, operation=operation,
                                  config=capability.config, limits=limits, secret=_secret_reader(capability),
                                  access=access, input_data_class=input_data_class,
-                                 secrets=_all_secrets(capability))
+                                 secrets=_all_secrets(capability), constraints=dict(authorized.constraints))
         try:
             output = await asyncio.wait_for(executor(capability, op, args, ctx), timeout=timeout)
         except asyncio.TimeoutError:

@@ -232,6 +232,41 @@ connection (it signs in with OAuth only). Its `execute_operation` can run writes
 (`integrations/ghl/mcp_guard.py`) lets it run only operations whose id is a read (get, list, search...) with
 no write verb, and refuses every other tool.
 
+### SQL databases (MSSQL and PostgreSQL, read-only)
+
+Each database is a capability of kind `sql` (`POST /admin/capabilities`, migration 0020), with config
+`{"dialect": "mssql", "host": "sql01", "database": "Coop", "schemas": ["rpt"]}` (`dialect` is `mssql` or
+`postgres` and can't change after creation; also `port` (1433 / 5432 by default), `encryption`
+off/request/require (plus verify_full for PostgreSQL), `read_only_intent`, `isolation`
+read_uncommitted/read_committed/snapshot, `timeout_seconds`, `lock_timeout_ms`, `max_rows`,
+`masked_columns`, `notes`) and one connection of auth type `dsn` with secret
+`{"username": ..., "password": ...}`. Ask the DB owners for a login that can only read the allowed
+schemas and run the reporting procedures or functions (pymssql: SQL logins, not Entra ID; psycopg 3 for
+PostgreSQL). A PostgreSQL capability can't point at the app's own database (any `*.supabase.co` /
+`*.supabase.com` host, or the host, port and database of `SUPABASE_DB_URL`). Its operations:
+- `list_tables`, `describe_table` and `run_query` (created with it, disabled). `run_query` runs SQL written by
+  the model; only users with the feature `sql_free_query` see or call it. Every query goes through the guard
+  (`capabilities/sql/guard.py`, sqlglot in the capability's dialect): one SELECT on the allowed schemas, no
+  INTO/EXEC/COPY/row locks, none of the functions that reach outside the database or change the session
+  (OPENROWSET, xp_...; pg_read_file, dblink, lo_*, pg_sleep, set_config...), no other database or linked
+  server, with `TOP` / `LIMIT max_rows`.
+- Routines: `POST /admin/capabilities/{id}/discover` imports, from the allowed schemas, SQL Server stored
+  procedures as `proc.<schema>.<name>` (OUTPUT, table-valued and binary parameters are skipped) and
+  PostgreSQL functions as `func.<schema>.<name>` (called as `SELECT * FROM schema.name(arg => $1, ...)`;
+  overloaded functions and INOUT/VARIADIC arguments are skipped and listed in `skipped`, volatile ones are
+  listed in `volatile` for the reviewer). PostgreSQL procedures (`CALL`) aren't supported. They arrive
+  disabled and not read-only; **only a super_admin** marks one read-only, and only then can it be enabled.
+  A routine whose parameters change goes back to disabled.
+- Saved queries: `POST /admin/capabilities/{id}/operations` with `operation: "query.<name>"`, `sql` (a SELECT
+  with `@parameters` in SQL Server or `:parameters` in PostgreSQL) and the `arg_schema` of those
+  parameters; checked by the guard, always read-only.
+Every call runs in a transaction that is always rolled back. In PostgreSQL it is also a `READ ONLY`
+transaction with `statement_timeout` and `lock_timeout`, and parameters are bound server-side (`$1`...).
+A SQL Server procedure that commits or ends that transaction is disabled at once (audited as
+`operation.update` by `system`). Permissions: `use` on the capability, narrowed by the constraints
+`operations`, `schemas` and `max_rows`. Columns in `masked_columns` come back as `****` unless the user has
+the feature `sql_unmasked_columns`.
+
 ### CLI tools
 
 A CLI capability (kind `cli`) is an executable in `CAPABILITY_BIN_DIR` (config `executable`: a name,

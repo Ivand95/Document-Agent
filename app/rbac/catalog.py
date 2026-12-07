@@ -36,6 +36,9 @@ ADMIN_AREAS = {
 # Features of the agents that can be switched per role or user (0013), e.g. attaching files in the chat
 FEATURES = {
     "chat_attachments": "Adjuntar archivos en el chat",
+    # SQL databases (WP9, 0020): off unless granted
+    "sql_free_query": "Consultas SQL libres en las bases de datos",
+    "sql_unmasked_columns": "Ver las columnas enmascaradas de las bases de datos",
 }
 
 # Resource types whose ids are known today: a permission for anything else is a typo

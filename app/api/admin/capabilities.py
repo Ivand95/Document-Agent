@@ -14,8 +14,13 @@ Everything needs `admin` on the `capabilities` admin area. On top of that:
 - secrets are write-only: stored encrypted, never returned, never written to the audit log;
 - MCP servers: POST /{id}/discover copies the server's tools into the whitelist (new ones disabled);
   an OAuth connection is authorized with POST /connections/{id}/oauth/start (WP5).
+- SQL databases (WP9, capabilities/sql/service.py): created with their built-in operations (disabled);
+  POST /{id}/discover imports the allowed schemas' stored procedures (disabled, not read-only) and only a
+  super_admin marks a procedure read-only; saved queries (`query.<name>`) are added by hand with their
+  SELECT, checked by the SQL guard, and are read-only by construction.
 Who may *use* a capability is set in the permission matrix (/admin/rbac, resource_type "capability").
 """
+import asyncio
 import logging
 import uuid
 
@@ -26,6 +31,7 @@ from api.deps import get_access, require
 from capabilities import cli_runner  # noqa: F401  (registers the CLI executor and health check)
 from capabilities.code_tools import service as _code_tools  # noqa: F401  (registers the code tool executor)
 from capabilities.skills import service as _skills  # noqa: F401  (registers the skill config validator)
+from capabilities.sql import service as sql_service
 from capabilities import guards, health, native, prompt_tools, registry, secrets
 from capabilities.gateway import CapabilityError
 from capabilities.mcp import oauth
@@ -166,7 +172,8 @@ def get_endpoint(capability_id: uuid.UUID, _claims: dict = Depends(require_capab
 def create_endpoint(
     request: CapabilityCreate, claims: dict = Depends(require_capabilities_admin), actor: Access = Depends(get_access)
 ):
-    """New capabilities start disabled, with no operations (MCP: discovered in WP5; CLI: added by hand)."""
+    """New capabilities start disabled, with no operations (MCP: discovered in WP5; CLI: added by hand;
+    SQL: the built-in ones, disabled)."""
     guard_data_class(actor, request.data_class)
     check_guard(actor, request.config)
     try:
@@ -178,6 +185,8 @@ def create_endpoint(
         invalid(e)
     except APIError as e:
         db_errors(e)
+    if capability["kind"] == sql_service.KIND:
+        sql_service.ensure_builtins(capability, by(claims))
     audit.record(claims, "capability.create", "capability", capability["key"],
                  details={"kind": request.kind, "risk": request.risk, "data_class": request.data_class,
                           "config": capability["config"]})
@@ -200,6 +209,9 @@ def update_endpoint(
         guard_data_class(actor, changes["data_class"], capability["data_class"])
     if "config" in changes:
         check_guard(actor, changes["config"], capability.get("config"))
+    if capability["kind"] == sql_service.KIND and "config" in changes \
+            and sql_service.dialect_of(changes["config"]) != sql_service.dialect_of(capability["config"]):
+        raise HTTPException(status_code=409, detail="El tipo de base de datos (dialect) no cambia: crea otra capacidad.")
     if changes.get("enabled") and capability["kind"] == "code_tool" \
             and not (capability.get("config") or {}).get("active_version_id"):
         raise HTTPException(status_code=409, detail="La herramienta no tiene una versión aprobada.")
@@ -219,6 +231,8 @@ def update_endpoint(
         invalid(e)
     except APIError as e:
         db_errors(e)
+    if capability["kind"] == sql_service.KIND and "config" in changes:
+        sql_service.ensure_builtins(updated, by(claims))  # their schema lists follow config.schemas
     audit.record(claims, "capability.update", "capability", capability["key"],
                  details={"changes": changes, "before": {k: capability.get(k) for k in changes}})
     return updated
@@ -240,8 +254,15 @@ async def discover_endpoint(capability_id: uuid.UUID, claims: dict = Depends(req
     a whitelisted tool whose description or schema changed upstream, or that disappeared, is disabled.
     The server's own read-only/destructive hints come back in `hints`, for the admin to judge."""
     capability = capability_or_404(capability_id)
+    if capability["kind"] == sql_service.KIND:
+        try:
+            report = await asyncio.to_thread(sql_service.discover, capability, by(claims))
+        except CapabilityError as e:
+            raise HTTPException(status_code=502, detail=e.message) from None
+        audit.record(claims, "capability.discover", "capability", capability["key"], details=report)
+        return report
     if capability["kind"] != "mcp":
-        raise HTTPException(status_code=400, detail="Solo los servidores MCP tienen descubrimiento.")
+        raise HTTPException(status_code=400, detail="Solo los servidores MCP y las bases de datos tienen descubrimiento.")
     try:
         report = await mcp_runtime.discover(capability, by(claims))
     except CapabilityError as e:
@@ -265,9 +286,12 @@ def add_operation_endpoint(
     capability_id: uuid.UUID, request: OperationCreate,
     claims: dict = Depends(require_capabilities_admin), actor: Access = Depends(get_access),
 ):
-    """CLI only: its operations (subcommands) are defined by hand, each with its command template (see
-    capabilities/configs.py validate_command). Added disabled."""
+    """CLI: its operations (subcommands) are defined by hand, each with its command template (see
+    capabilities/configs.py validate_command). SQL: saved queries (`query.<name>`, with `sql`). Added
+    disabled."""
     capability = capability_or_404(capability_id)
+    if capability["kind"] == sql_service.KIND:
+        return add_saved_query(capability, request, claims)
     if capability["kind"] != "cli":
         raise HTTPException(status_code=400, detail="Solo las capacidades CLI definen operaciones a mano.")
     if request.command is None:
@@ -299,11 +323,15 @@ def update_operation_endpoint(
     if not changes:
         return current
     kind = capability["kind"]
+    if kind == sql_service.KIND:
+        changes = sql_operation_changes(capability, current, changes, actor)
     editable = {"enabled", "limits"}
     if kind in ("mcp", "cli"):
         editable.add("read_only")
     if kind == "cli":
         editable |= {"description", "arg_schema", "command"}
+    if kind == sql_service.KIND:
+        editable |= {"description", "arg_schema", "sql", "read_only"}
     refused = set(changes) - editable
     if refused:
         detail = FROM_CODE if kind == "tool" else f"No se puede cambiar: {', '.join(sorted(refused))}"
@@ -326,11 +354,76 @@ def delete_operation_endpoint(
     capability_id: uuid.UUID, operation: str, claims: dict = Depends(require_capabilities_admin)
 ):
     capability = capability_or_404(capability_id)
-    if capability["kind"] != "cli":
-        raise HTTPException(status_code=400, detail="Solo se eliminan operaciones de capacidades CLI.")
+    sql_own = capability["kind"] == sql_service.KIND and operation not in sql_service.BUILTINS
+    if capability["kind"] != "cli" and not sql_own:
+        raise HTTPException(status_code=400, detail="Solo se eliminan operaciones de capacidades CLI y las consultas "
+                                                    "y procedimientos de una base de datos.")
     if not registry.delete_operation(capability_id, operation):
         raise HTTPException(status_code=404, detail="Operación no encontrada.")
     audit.record(claims, "operation.delete", "capability", capability["key"], details={"operation": operation})
+
+
+# --- SQL operations (WP9) -----------------------------------------------------------------------------------
+
+
+def add_saved_query(capability: dict, request: OperationCreate, claims: dict) -> dict:
+    if not request.operation.startswith(sql_service.QUERY_PREFIX) or request.sql is None:
+        raise HTTPException(status_code=422, detail="Una consulta guardada se llama query.<nombre> y lleva su SELECT "
+                                                    "en sql.")
+    if request.command is not None:
+        raise HTTPException(status_code=422, detail="command es solo para operaciones CLI.")
+    try:
+        definition = sql_service.saved_query(request.sql, request.arg_schema, capability["config"])
+        operation = registry.add_operation(capability["id"], request.operation, request.description,
+                                           request.arg_schema, request.limits, True, by(claims), sql=definition)
+    except ValueError as e:
+        invalid(e)
+    except APIError as e:
+        db_errors(e)
+    audit.record(claims, "operation.create", "capability", capability["key"],
+                 details={"operation": request.operation, "read_only": True, "tables": definition["tables"]})
+    return operation
+
+
+def sql_operation_changes(capability: dict, current: dict, changes: dict, actor: Access) -> dict:
+    """What an SQL operation may change: built-ins only enabled and limits; a procedure or function its
+    description, a narrower argument schema and (super_admin only) read_only; a saved query its SELECT,
+    schema and description (checked again, and always read-only)."""
+    definition = current.get("sql") or {}
+    kind = definition.get("type")
+    changes = dict(changes)
+    if kind in sql_service.ROUTINES:
+        if "sql" in changes:
+            raise HTTPException(status_code=400, detail="Un procedimiento o función se actualiza con el "
+                                                        "descubrimiento.")
+        if "read_only" in changes and changes["read_only"] != current["read_only"] and not actor.is_super_admin:
+            raise HTTPException(status_code=403, detail="Solo un super administrador confirma si un procedimiento o "
+                                                        "función es de solo lectura.")
+        if changes.get("enabled") and not changes.get("read_only", current["read_only"]):
+            raise HTTPException(status_code=409, detail="Antes de activarlo, un super administrador debe confirmar "
+                                                        "que es de solo lectura.")
+        if "arg_schema" in changes:
+            try:
+                sql_service.check_procedure_schema(definition, changes["arg_schema"])
+            except ValueError as e:
+                invalid(e)
+        return changes
+    if kind == "query":
+        if changes.get("read_only") is False:
+            raise HTTPException(status_code=400, detail="Una consulta guardada siempre es de solo lectura.")
+        changes.pop("read_only", None)
+        if "sql" in changes or "arg_schema" in changes:
+            arg_schema = changes.get("arg_schema", current.get("arg_schema"))
+            text = changes.get("sql", definition.get("text"))
+            try:
+                changes["sql"] = sql_service.saved_query(text, arg_schema, capability["config"])
+            except ValueError as e:
+                invalid(e)
+        return changes
+    refused = set(changes) - {"enabled", "limits"}
+    if refused:
+        raise HTTPException(status_code=400, detail=f"No se puede cambiar: {', '.join(sorted(refused))}")
+    return changes
 
 
 # --- Connections ------------------------------------------------------------------------------------------
