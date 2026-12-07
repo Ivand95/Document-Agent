@@ -17,6 +17,14 @@ import {
 } from "./auditLabels";
 
 describe("actionLabel", () => {
+  it("labels the agent model and prompt actions", () => {
+    expect(actionLabel("agent_model.default_set")).toBe("Modelo por defecto de agente establecido");
+    expect(actionLabel("agent_model.default_delete")).toBe("Modelo por defecto de agente eliminado");
+    expect(actionLabel("agent_prompt.create")).toBe("Versión de prompt de agente creada");
+    expect(actionLabel("agent_prompt.activate")).toBe("Versión de prompt de agente activada");
+    expect(actionLabel("agent_prompt.try")).toBe("Versión de prompt de agente probada");
+  });
+
   it("translates known actions and shows unknown ones as they are", () => {
     expect(actionLabel("role.assign")).toBe("Rol asignado");
     expect(actionLabel("access.denied")).toBe("Acceso denegado");
@@ -32,6 +40,11 @@ describe("actionLabel", () => {
 });
 
 describe("CATEGORIES", () => {
+  it("files the agent model and prompt actions", () => {
+    expect(categoryPrefix("models")).toBe("model.,provider.,agent_model.");
+    expect(categoryPrefix("agent_prompts")).toBe("agent_prompt.");
+  });
+
   it("has a category for code tools", () => {
     expect(categoryPrefix("code_tools")).toBe("code_tool.");
   });
@@ -74,6 +87,14 @@ describe("outcome", () => {
 });
 
 describe("actorLabel", () => {
+  it("names the system's automatic retests", () => {
+    expect(actorLabel({ actor: "system", user_id: null, details: { automatic: true } })).toBe(
+      "Sistema (reintento automático)",
+    );
+    expect(actorLabel({ actor: "system", user_id: null, details: {} })).toBe("Sistema");
+    expect(actorLabel({ actor: "system", user_id: "u1" })).toBe("system");
+  });
+
   it("prefers the stored actor, then the id, then 'Sistema'", () => {
     expect(actorLabel({ actor: "ana@x.com", user_id: "u1" })).toBe("ana@x.com");
     expect(actorLabel({ actor: null, user_id: "u1" })).toBe("u1");
@@ -84,9 +105,15 @@ describe("actorLabel", () => {
 describe("resources", () => {
   it("labels resource types", () => {
     expect(resourceTypeLabel("user")).toBe("Usuario");
+    expect(resourceTypeLabel("agent")).toBe("Agente");
     expect(resourceTypeLabel("admin_area")).toBe("Área de administración");
     expect(resourceTypeLabel("other")).toBe("other");
     expect(resourceTypeLabel(null)).toBe("—");
+  });
+
+  it("links an agent to its prompts when the admin has that area", () => {
+    expect(resourceLink("agent", "documents", ["agent_prompts"])).toBe("/admin/agent-prompts/documents");
+    expect(resourceLink("agent", "documents", ["models"])).toBeNull();
   });
 
   it("links only to screens that exist and the admin can open", () => {

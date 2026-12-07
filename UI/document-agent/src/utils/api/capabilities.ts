@@ -1,6 +1,6 @@
 import { bearer, http } from "../axios";
 
-export type CapabilityKind = "tool" | "skill" | "cli" | "mcp" | "prompt_tool" | "code_tool";
+export type CapabilityKind = "tool" | "skill" | "cli" | "mcp" | "prompt_tool" | "code_tool" | "sql";
 export type Risk = "read" | "write" | "financial";
 export type DataClass = "public" | "internal" | "sensitive";
 export type AuthType = "none" | "token" | "oauth" | "dsn";
@@ -81,6 +81,16 @@ export interface CapabilityCatalog {
   secrets_configured: boolean;
 }
 
+/** GET /admin/capabilities/guards (app/capabilities/guards.py list_guards) */
+export interface CapabilityGuard {
+  id: string;
+  label: string;
+  /** false: a guard shipped with the app whose module failed to load; naming it refuses every call */
+  loaded: boolean;
+  /** Discovery may mark the tools it recognises as read-only */
+  classifies_tools: boolean;
+}
+
 export interface SyncReport {
   added: string[];
   updated: string[];
@@ -101,7 +111,7 @@ export interface DiscoverReport {
 
 export interface CapabilityCreate {
   key: string;
-  kind: "mcp" | "cli";
+  kind: "mcp" | "cli" | "sql";
   name: string;
   description: string;
   risk: Risk;
@@ -138,6 +148,9 @@ const BASE = "/admin/capabilities";
 
 export const getCapabilityCatalog = (token: string, signal?: AbortSignal) =>
   http.get<CapabilityCatalog>(`${BASE}/catalog`, { ...bearer(token), signal });
+
+export const listGuards = (token: string, signal?: AbortSignal) =>
+  http.get<{ guards: CapabilityGuard[] }>(`${BASE}/guards`, { ...bearer(token), signal });
 
 export const syncNative = (token: string) => http.post<SyncReport>(`${BASE}/sync-native`, {}, bearer(token));
 

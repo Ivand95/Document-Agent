@@ -1,14 +1,6 @@
 // src/admin/prompt-tools/usePromptTools.ts
 import { useCallback, useEffect } from "react";
-import { listModels } from "../../utils/api/models";
-import {
-  getPromptTool,
-  isMissingEndpoint,
-  listPromptToolModels,
-  listPromptTools,
-  toPromptToolModel,
-  type PromptToolModel,
-} from "../../utils/api/promptTools";
+import { getPromptTool, listPromptToolModels, listPromptTools } from "../../utils/api/promptTools";
 import { useAdmin } from "../adminContext";
 import { useApiResource } from "../useApiResource";
 
@@ -25,27 +17,12 @@ export const usePromptTool = (id: string | null) => {
   return useApiResource(id, load);
 };
 
-/** "list": a picker; "text": a free "provider:model" field the backend checks on save */
-export type ModelOptions = { kind: "list"; models: PromptToolModel[] } | { kind: "text" };
-
-/** Spec §2.1: GET /admin/prompt-tools/models; until it exists, /admin/models for admins with the models
- * area; otherwise free text. */
+/** GET /admin/prompt-tools/models: the enabled models for the picker */
 export const usePromptToolModels = () => {
-  const { token, permissions } = useAdmin();
-  const canModels = permissions.admin_areas.includes("models");
+  const { token } = useAdmin();
   const load = useCallback(
-    async (signal: AbortSignal): Promise<ModelOptions> => {
-      try {
-        const { data } = await listPromptToolModels(token, signal);
-        return { kind: "list", models: data.models };
-      } catch (e) {
-        if (!isMissingEndpoint(e)) throw e;
-      }
-      if (!canModels) return { kind: "text" };
-      const { data } = await listModels(token, { provider: null, enabled: true, q: "", limit: 500, offset: 0 }, signal);
-      return { kind: "list", models: data.models.map(toPromptToolModel) };
-    },
-    [token, canModels],
+    (signal: AbortSignal) => listPromptToolModels(token, signal).then(({ data }) => data.models),
+    [token],
   );
   return useApiResource("prompt-tool-models", load);
 };

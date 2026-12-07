@@ -106,6 +106,16 @@ export const AddModelDialog = ({ open, onCancel, onCreated }: AddModelDialogProp
             />
             <label htmlFor={`${base}-json`}>Admite salida JSON con esquema</label>
           </div>
+          <div className="admin-check">
+            <input
+              id={`${base}-vision`}
+              type="checkbox"
+              checked={form.supportsVision}
+              disabled={busy}
+              onChange={(event) => change({ supportsVision: event.target.checked })}
+            />
+            <label htmlFor={`${base}-vision`}>Admite imágenes (visión)</label>
+          </div>
         </div>
         <p className="admin-muted">Se crea deshabilitado.</p>
         {error && (

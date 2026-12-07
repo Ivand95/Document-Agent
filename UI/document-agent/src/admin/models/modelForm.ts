@@ -101,6 +101,7 @@ export interface ModelForm {
   priceOut: string;
   supportsTools: boolean;
   supportsJson: boolean;
+  supportsVision: boolean;
   dataCollection: boolean;
   advancedRouting: string;
 }
@@ -114,6 +115,7 @@ export const formFromModel = (model: LlmModel): ModelForm => ({
   priceOut: model.price_out === null ? "" : String(model.price_out),
   supportsTools: model.supports_tools,
   supportsJson: model.supports_json_schema,
+  supportsVision: model.supports_vision,
   dataCollection: allowsDataCollection(model.routing),
   advancedRouting: advancedRoutingText(model.routing),
 });
@@ -174,6 +176,7 @@ export const buildModelPatch = (model: LlmModel, form: ModelForm): PatchResult =
     }
     if (form.supportsTools !== model.supports_tools) patch.supports_tools = form.supportsTools;
     if (form.supportsJson !== model.supports_json_schema) patch.supports_json_schema = form.supportsJson;
+    if (form.supportsVision !== model.supports_vision) patch.supports_vision = form.supportsVision;
   } else {
     const advanced = parseAdvancedRouting(form.advancedRouting);
     if (!advanced.ok) errors.advancedRouting = advanced.error;
@@ -193,6 +196,7 @@ export interface NewModelForm {
   priceOut: string;
   supportsTools: boolean;
   supportsJson: boolean;
+  supportsVision: boolean;
   contextLength: string;
 }
 
@@ -205,6 +209,7 @@ export const EMPTY_NEW_MODEL: NewModelForm = {
   priceOut: "",
   supportsTools: true,
   supportsJson: true,
+  supportsVision: true,
   contextLength: "",
 };
 
@@ -249,6 +254,7 @@ export const buildModelCreate = (
       price_out: priceOut.value,
       supports_tools: form.supportsTools,
       supports_json_schema: form.supportsJson,
+      supports_vision: form.supportsVision,
       context_length: contextLength,
     },
   };

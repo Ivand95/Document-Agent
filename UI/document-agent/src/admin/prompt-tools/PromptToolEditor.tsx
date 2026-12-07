@@ -58,9 +58,7 @@ export const PromptToolEditor = ({ tool, form, setForm, onSaved, onTested }: Pro
   const locked = !!tool?.enabled;
   const contentDisabled = busy || locked;
   const dirty = isDirty(tool, form);
-  // A failed model list still lets the admin type the ref
-  const options = models.data ?? (models.error ? { kind: "text" as const } : null);
-  const list = options?.kind === "list" ? options.models : null;
+  const list = models.data;
   const modelInfo = list?.find((model) => model.ref === form.model);
   const fit = modelErrors(modelInfo, form.dataClass, form.output);
   const shownErrors: FormErrors = { ...(locked ? {} : fit), ...errors };
@@ -166,9 +164,14 @@ export const PromptToolEditor = ({ tool, form, setForm, onSaved, onTested }: Pro
   });
 
   const modelInput =
-    options === null ? (
-      <input {...inputProps("model", true)} value={form.model} readOnly placeholder="Cargando modelos…" />
-    ) : list ? (
+    list === null ? (
+      <input
+        {...inputProps("model", true)}
+        value={form.model}
+        readOnly
+        placeholder={models.error ? "No se pudieron cargar los modelos" : "Cargando modelos…"}
+      />
+    ) : (
       <select {...inputProps("model", contentDisabled)} value={form.model} onChange={(e) => chooseModel(e.target.value)}>
         <option value="" disabled>
           Elige un modelo
@@ -180,13 +183,6 @@ export const PromptToolEditor = ({ tool, form, setForm, onSaved, onTested }: Pro
           </option>
         ))}
       </select>
-    ) : (
-      <input
-        {...inputProps("model", contentDisabled)}
-        value={form.model}
-        placeholder="proveedor:modelo"
-        onChange={(e) => change({ model: e.target.value })}
-      />
     );
 
   return (
@@ -227,12 +223,7 @@ export const PromptToolEditor = ({ tool, form, setForm, onSaved, onTested }: Pro
           <div className="admin-pt-section">
             <h3>Modelo y datos</h3>
             <div className="admin-pt-row">
-              {field(
-                "model",
-                "Modelo",
-                modelInput,
-                options?.kind === "text" ? "Escribe la referencia del modelo; se comprueba al guardar." : undefined,
-              )}
+              {field("model", "Modelo", modelInput)}
               {field(
                 "dataClass",
                 "Clase de datos",
@@ -250,6 +241,14 @@ export const PromptToolEditor = ({ tool, form, setForm, onSaved, onTested }: Pro
                 "Lo más restringido que puede recibir y devolver.",
               )}
             </div>
+            {models.error && (
+              <p className="admin-msg admin-msg--error" role="alert">
+                No se pudieron cargar los modelos: {models.error}{" "}
+                <Button size="small" onClick={models.reload}>
+                  Reintentar
+                </Button>
+              </p>
+            )}
           </div>
 
           <InputSchemaField

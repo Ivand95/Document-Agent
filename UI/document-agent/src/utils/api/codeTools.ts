@@ -57,6 +57,10 @@ export interface VersionReport {
   warnings?: string[];
   /** Absent until the tests ran (a pending version) */
   tests?: TestResultRow[];
+  /** Risky imports or calls (os, subprocess, eval...): only a super admin can approve it */
+  super_admin_required?: boolean;
+  /** Automatic retests of a pending version (the runner was down) */
+  retry?: { attempts: number; last_at: string };
 }
 
 export interface CodeToolVersion {

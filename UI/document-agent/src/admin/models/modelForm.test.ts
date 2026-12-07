@@ -24,6 +24,7 @@ const model = (overrides: Partial<LlmModel> = {}): LlmModel => ({
   available: true,
   supports_tools: true,
   supports_json_schema: true,
+  supports_vision: true,
   context_length: 128000,
   max_data_class: "sensitive",
   routing: {},
@@ -116,6 +117,16 @@ describe("locks", () => {
 });
 
 describe("buildModelPatch", () => {
+  it("sends a vision change for an OpenAI model only", () => {
+    expect(buildModelPatch(model(), { ...formFromModel(model()), supportsVision: false })).toEqual({
+      ok: true,
+      patch: { supports_vision: false },
+    });
+    const form = { ...formFromModel(openrouter()), supportsVision: !openrouter().supports_vision };
+    const result = buildModelPatch(openrouter(), form);
+    expect(result.ok && "supports_vision" in result.patch).toBe(false);
+  });
+
   it("never sends the name of an OpenRouter model (discovery overwrites it)", () => {
     expect(buildModelPatch(openrouter(), { ...formFromModel(openrouter()), name: "Otro" })).toEqual({ ok: true, patch: {} });
   });
@@ -183,6 +194,11 @@ describe("buildModelPatch", () => {
 });
 
 describe("buildModelCreate", () => {
+  it("sends the vision flag", () => {
+    const result = buildModelCreate({ ...EMPTY_NEW_MODEL, modelId: "gpt-5", supportsVision: false });
+    expect(result.ok && result.body.supports_vision).toBe(false);
+  });
+
   it("builds the body with defaults", () => {
     expect(buildModelCreate({ ...EMPTY_NEW_MODEL, modelId: " gpt-5 " })).toEqual({
       ok: true,
@@ -194,6 +210,7 @@ describe("buildModelCreate", () => {
         price_out: null,
         supports_tools: true,
         supports_json_schema: true,
+        supports_vision: true,
         context_length: null,
       },
     });

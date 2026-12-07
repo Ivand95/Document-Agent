@@ -1,7 +1,21 @@
-import { useId } from "react";
-import type { DataClass, Risk } from "../../utils/api/capabilities";
-import { DATA_CLASSES, DATA_CLASS_LABELS, GUARD_OPTIONS, RISKS, RISK_LABELS, dataClassLowered } from "./capabilityLabels";
+import { useCallback, useId } from "react";
+import { listGuards, type DataClass, type Risk } from "../../utils/api/capabilities";
+import { useAdmin } from "../adminContext";
+import { isSuperAdmin } from "../components/permissionMatrix/matrixModel";
+import { useApiResource } from "../useApiResource";
+import {
+  DATA_CLASSES,
+  DATA_CLASS_LABELS,
+  RISKS,
+  RISK_LABELS,
+  dataClassLowered,
+  guardHint,
+  guardLocked,
+  guardOptions,
+} from "./capabilityLabels";
 import type { CapabilityForm, FormErrors, Transport } from "./capabilityForm";
+import { SqlFields } from "./SqlFields";
+import type { SqlErrors } from "./sqlForm";
 
 interface CapabilityFieldsProps {
   form: CapabilityForm;
@@ -12,11 +26,21 @@ interface CapabilityFieldsProps {
   minDataClass: DataClass | null;
   /** The guard saved on the server, to warn when it changes (editing only) */
   savedGuard?: string;
+  sqlErrors?: SqlErrors;
+  showSqlAdvanced?: boolean;
   onChange: (patch: Partial<CapabilityForm>) => void;
 }
 
-export const CapabilityFields = ({ form, errors, creating, disabled, minDataClass, savedGuard, onChange }: CapabilityFieldsProps) => {
+export const CapabilityFields = ({ form, errors, creating, disabled, minDataClass, savedGuard, sqlErrors, showSqlAdvanced, onChange }: CapabilityFieldsProps) => {
   const base = useId();
+  const { token, permissions } = useAdmin();
+  const loadGuards = useCallback(
+    (signal: AbortSignal) => listGuards(token, signal).then(({ data }) => data.guards),
+    [token],
+  );
+  const guards = useApiResource(form.kind === "mcp" ? "guards" : null, loadGuards);
+  const guardList = guards.error ? null : guards.data;
+  const locked = creating ? null : guardLocked(savedGuard, isSuperAdmin(permissions.roles));
   const field = (name: keyof CapabilityForm, label: string, input: React.ReactNode, hint?: string) => {
     const error = errors[name];
     return (
@@ -120,22 +144,25 @@ export const CapabilityFields = ({ form, errors, creating, disabled, minDataClas
           {field(
             "guard",
             "Guard de solo lectura",
-            <select {...props("guard")} value={form.guard} onChange={(e) => onChange({ guard: e.target.value })}>
+            <select
+              {...props("guard")}
+              disabled={disabled || locked !== null}
+              value={form.guard}
+              onChange={(e) => onChange({ guard: e.target.value })}
+            >
               <option value="">Ninguno</option>
-              {GUARD_OPTIONS.map((guard) => (
-                <option key={guard.id} value={guard.id}>
-                  {guard.label} ({guard.id})
+              {guardOptions(guardList, savedGuard, form.guard).map((guard) => (
+                <option key={guard.id} value={guard.id} disabled={guard.disabled}>
+                  {guard.label}
                 </option>
               ))}
-              {[...new Set([savedGuard, form.guard])]
-                .filter((id): id is string => !!id && !GUARD_OPTIONS.some((guard) => guard.id === id))
-                .map((id) => (
-                  <option key={id} value={id}>
-                    {id} (no reconocido)
-                  </option>
-                ))}
             </select>,
-            "Comprueba los argumentos de cada llamada y deja que el descubrimiento marque como lectura las herramientas que reconoce. Sin guard, las herramientas nuevas llegan sin marcar como lectura.",
+            locked ?? guardHint(guardList, form.guard),
+          )}
+          {guards.error && (
+            <p className="admin-msg admin-msg--warn" role="status">
+              No se pudo cargar la lista de guards.
+            </p>
           )}
           {!creating && savedGuard !== undefined && form.guard !== savedGuard && (
             <p className="admin-msg admin-msg--warn" role="status">
@@ -158,6 +185,16 @@ export const CapabilityFields = ({ form, errors, creating, disabled, minDataClas
           <input {...props("timeout")} inputMode="numeric" value={form.timeout} onChange={(e) => onChange({ timeout: e.target.value })} />,
           "De 1 a 300.",
         )}
+      {form.kind === "sql" && (
+        <SqlFields
+          form={form.sql}
+          errors={sqlErrors ?? {}}
+          creating={creating}
+          showAdvanced={showSqlAdvanced ?? false}
+          disabled={disabled}
+          onChange={(patch) => onChange({ sql: { ...form.sql, ...patch } })}
+        />
+      )}
     </div>
   );
 };

@@ -58,3 +58,14 @@
     grid-template-columns: 1fr;
   }
 }
+
+.admin-sql-note {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) 2fr auto auto;
+  gap: 0.5rem;
+  align-items: start;
+  margin-bottom: 0.5rem;
+}
+.admin-sql-note .admin-msg {
+  grid-column: 1 / -1;
+}

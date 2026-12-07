@@ -1,8 +1,6 @@
 // src/utils/api/promptTools.ts
-import { isAxiosError } from "axios";
 import { bearer, http } from "../axios";
 import type { Capability, DataClass } from "./capabilities";
-import type { LlmModel } from "./models";
 
 export type JsonSchema = Record<string, unknown>;
 
@@ -118,15 +116,3 @@ export const testPromptTool = (token: string, id: string, body: TestRequest) =>
   http.post<TestResult>(`${BASE}/${id}/test`, body, bearer(token));
 
 export const deletePromptTool = (token: string, id: string) => http.delete(`${BASE}/${id}`, bearer(token));
-
-/** /models doesn't exist yet: it falls into /{capability_id} (422, not a UUID), or 404 once routes change */
-export const isMissingEndpoint = (error: unknown) =>
-  isAxiosError(error) && (error.response?.status === 404 || error.response?.status === 422);
-
-export const toPromptToolModel = (model: LlmModel): PromptToolModel => ({
-  ref: model.ref,
-  name: model.name || model.model_id,
-  provider: model.provider,
-  max_data_class: model.max_data_class,
-  supports_json_schema: model.supports_json_schema,
-});

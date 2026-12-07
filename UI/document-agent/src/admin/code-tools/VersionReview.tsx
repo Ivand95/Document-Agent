@@ -20,6 +20,7 @@ import { CodeViewer } from "./CodeViewer";
 import {
   canReview,
   parseWarning,
+  retryLabel,
   testSummary,
   versionActions,
 } from "./codeReview";
@@ -189,12 +190,13 @@ const VersionReviewPage = ({
     label: string,
     color: "primary" | "error",
   ) => {
+    const block = mode === "approve" ? (reviewBlock ?? access.approveBlocked) : reviewBlock;
     const button = (
       <Button
         size="small"
         variant={mode === "approve" ? "contained" : "outlined"}
         color={color}
-        disabled={busy || reviewBlock !== null}
+        disabled={busy || block !== null}
         onClick={() => {
           setReview(mode);
           setError(null);
@@ -203,8 +205,8 @@ const VersionReviewPage = ({
         {label}
       </Button>
     );
-    return reviewBlock ? (
-      <Tooltip key={mode} title={reviewBlock}>
+    return block ? (
+      <Tooltip key={mode} title={block}>
         <span>{button}</span>
       </Tooltip>
     ) : (
@@ -260,6 +262,16 @@ const VersionReviewPage = ({
         <p className="admin-field-hint">
           Subida por {v.uploaded_by} · {formatDateTime(v.uploaded_at)}
         </p>
+        {v.status === "pending" && v.report.retry?.attempts ? (
+          <p className="admin-field-hint">
+            {retryLabel(v.report.retry.attempts)} · último {formatDateTime(v.report.retry.last_at)}
+          </p>
+        ) : null}
+        {v.report.super_admin_required && (
+          <p className="admin-msg admin-msg--warn">
+            Usa importaciones o llamadas de riesgo: necesita la aprobación de un super admin.
+          </p>
+        )}
         {tool.error && (
           <p className="admin-msg admin-msg--error" role="alert">
             {tool.error}{" "}
@@ -270,6 +282,9 @@ const VersionReviewPage = ({
         )}
         {reviewBlock && (actions.approve || actions.reject) && (
           <p className="admin-field-hint">{reviewBlock}</p>
+        )}
+        {!reviewBlock && access.approveBlocked && actions.approve && (
+          <p className="admin-field-hint">{access.approveBlocked}</p>
         )}
         {error && (
           <p className="admin-msg admin-msg--error" role="alert">

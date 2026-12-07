@@ -105,7 +105,7 @@ describe("toAuditQuery", () => {
     expect(query).toEqual({
       limit: AUDIT_PAGE_SIZE,
       offset: AUDIT_PAGE_SIZE,
-      action_prefix: "model.,provider.",
+      action_prefix: "model.,provider.,agent_model.",
       user_id: "u1",
       resource_type: "user",
       resource_id: "u2",

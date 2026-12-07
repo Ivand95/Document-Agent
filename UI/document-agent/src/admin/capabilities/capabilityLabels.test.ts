@@ -4,11 +4,16 @@ import {
   dataClassLowered,
   discoverSummary,
   editableOperationFields,
-  GUARD_OPTIONS,
+  guardHint,
+  guardLocked,
+  guardOptions,
   hintText,
   isUuid,
+  KIND_FILTERS,
+  KIND_LABELS,
   parseKindFilter,
   readOnlyLock,
+  sqlConnectionWarning,
   syncSummary,
 } from "./capabilityLabels";
 
@@ -101,9 +106,80 @@ describe("isUuid", () => {
   });
 });
 
-describe("GUARD_OPTIONS", () => {
-  it("uses ids the backend accepts", () => {
-    expect(GUARD_OPTIONS.map((g) => g.id)).toEqual(["meta_ads", "gohighlevel"]);
-    for (const g of GUARD_OPTIONS) expect(g.id).toMatch(/^[a-z][a-z0-9_]{1,40}$/);
+describe("guards", () => {
+  const guards = [
+    { id: "gohighlevel", label: "GoHighLevel", loaded: true, classifies_tools: true },
+    { id: "meta_ads", label: "Meta Ads", loaded: false, classifies_tools: true },
+    { id: "plain", label: "plain", loaded: true, classifies_tools: false },
+  ];
+
+  it("lists the guards and disables the ones that didn't load", () => {
+    expect(guardOptions(guards, undefined, "")).toEqual([
+      { id: "gohighlevel", label: "GoHighLevel (gohighlevel)", disabled: false },
+      { id: "meta_ads", label: "Meta Ads (meta_ads) (no disponible)", disabled: true },
+      { id: "plain", label: "plain (plain)", disabled: false },
+    ]);
+  });
+
+  it("keeps a saved guard selectable even if it didn't load", () => {
+    expect(guardOptions(guards, "meta_ads", "meta_ads")[1]).toEqual({
+      id: "meta_ads",
+      label: "Meta Ads (meta_ads) (no disponible)",
+      disabled: false,
+    });
+  });
+
+  it("adds saved or chosen guards the backend doesn't list", () => {
+    expect(guardOptions(guards, "old", "other").slice(3)).toEqual([
+      { id: "old", label: "old (no reconocido)", disabled: false },
+      { id: "other", label: "other (no reconocido)", disabled: false },
+    ]);
+  });
+
+  it("without the list (it failed) offers only the saved guard, without judging it", () => {
+    expect(guardOptions(null, "meta_ads", "meta_ads")).toEqual([{ id: "meta_ads", label: "meta_ads", disabled: false }]);
+    expect(guardOptions(null, undefined, "")).toEqual([]);
+  });
+
+  it("locks a saved guard for non super admins", () => {
+    expect(guardLocked("meta_ads", false)).toBe("Solo un super admin puede cambiar o quitar el guard.");
+    expect(guardLocked("meta_ads", true)).toBeNull();
+    expect(guardLocked("", false)).toBeNull();
+    expect(guardLocked(undefined, false)).toBeNull();
+  });
+
+  it("explains what the chosen guard does", () => {
+    expect(guardHint(guards, "")).toBe("Sin guard, las herramientas nuevas llegan sin marcar como lectura.");
+    expect(guardHint(guards, "gohighlevel")).toBe(
+      "Comprueba los argumentos de cada llamada y deja que el descubrimiento marque como lectura las herramientas que reconoce.",
+    );
+    expect(guardHint(guards, "plain")).toBe(
+      "Comprueba los argumentos de cada llamada. No marca herramientas como lectura al descubrirlas.",
+    );
+    expect(guardHint(null, "x")).toBe(
+      "Comprueba los argumentos de cada llamada. No marca herramientas como lectura al descubrirlas.",
+    );
+  });
+});
+
+describe("sql kind", () => {
+  it("has a label and a filter after CLI", () => {
+    expect(KIND_LABELS.sql).toBe("Base de datos");
+    const ids = KIND_FILTERS.map((f) => f.id);
+    expect(ids.indexOf("sql")).toBe(ids.indexOf("cli") + 1);
+    expect(KIND_FILTERS.find((f) => f.id === "sql")?.label).toBe("Bases de datos");
+    expect(parseKindFilter("sql")).toBe("sql");
+  });
+});
+
+describe("sqlConnectionWarning", () => {
+  const c = (status: string) => ({ status }) as { status: "unchecked" | "ok" | "error" | "disabled" };
+  it("is fine with exactly one non-disabled connection", () => {
+    expect(sqlConnectionWarning([c("ok"), c("disabled")])).toBe(false);
+  });
+  it("warns with zero or several", () => {
+    expect(sqlConnectionWarning([])).toBe(true);
+    expect(sqlConnectionWarning([c("disabled")])).toBe(true);
+    expect(sqlConnectionWarning([c("ok"), c("unchecked")])).toBe(true);
   });
 });

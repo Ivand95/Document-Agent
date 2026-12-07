@@ -1,7 +1,18 @@
 // src/admin/code-tools/codeReview.test.ts
 import { describe, expect, it } from "vitest";
 import type { CodeToolVersion } from "../../utils/api/codeTools";
-import { canReview, fileLines, fileOrder, parseWarning, pickFile, testSummary, versionActions, warningsByFile } from "./codeReview";
+import {
+  canReview,
+  fileLines,
+  fileOrder,
+  parseWarning,
+  pickFile,
+  retryLabel,
+  RISKY_NEEDS_SUPER_ADMIN,
+  testSummary,
+  versionActions,
+  warningsByFile,
+} from "./codeReview";
 
 describe("parseWarning", () => {
   it("reads file and line", () => {
@@ -67,14 +78,34 @@ describe("testSummary", () => {
 describe("canReview", () => {
   const OTHER = "Otro administrador de herramientas debe revisar esta versión.";
   it("lets another admin review, not the uploader", () => {
-    expect(canReview(version({}), "u2", false)).toEqual({ blocked: null, self: false });
-    expect(canReview(version({}), "u1", false)).toEqual({ blocked: OTHER, self: false });
-    expect(canReview(version({ uploaded_by_user: null }), "u2", false)).toEqual({ blocked: OTHER, self: false });
+    expect(canReview(version({}), "u2", false)).toEqual({ blocked: null, self: false, approveBlocked: null });
+    expect(canReview(version({}), "u1", false)).toEqual({ blocked: OTHER, self: false, approveBlocked: null });
+    expect(canReview(version({ uploaded_by_user: null }), "u2", false)).toEqual({
+      blocked: OTHER,
+      self: false,
+      approveBlocked: null,
+    });
   });
   it("lets a super admin try to review their own upload (the backend decides)", () => {
-    expect(canReview(version({}), "u1", true)).toEqual({ blocked: null, self: true });
-    expect(canReview(version({}), "u2", true)).toEqual({ blocked: null, self: false });
-    expect(canReview(version({ uploaded_by_user: null }), "u1", true)).toEqual({ blocked: OTHER, self: false });
+    expect(canReview(version({}), "u1", true)).toEqual({ blocked: null, self: true, approveBlocked: null });
+    expect(canReview(version({}), "u2", true)).toEqual({ blocked: null, self: false, approveBlocked: null });
+    expect(canReview(version({ uploaded_by_user: null }), "u1", true)).toEqual({
+      blocked: OTHER,
+      self: false,
+      approveBlocked: null,
+    });
+  });
+  it("blocks approving a risky version for non super admins only", () => {
+    const risky = version({ report: { super_admin_required: true } });
+    expect(canReview(risky, "u2", false)).toEqual({ blocked: null, self: false, approveBlocked: RISKY_NEEDS_SUPER_ADMIN });
+    expect(canReview(risky, "u2", true).approveBlocked).toBeNull();
+  });
+});
+
+describe("retryLabel", () => {
+  it("counts the automatic retests", () => {
+    expect(retryLabel(1)).toBe("1 reintento automático");
+    expect(retryLabel(3)).toBe("3 reintentos automáticos");
   });
 });
 

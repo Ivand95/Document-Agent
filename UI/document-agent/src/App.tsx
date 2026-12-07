@@ -33,6 +33,7 @@ const ModelsLayout = lazy(() => import('./admin/models/ModelsLayout').then((m) =
 const ModelsList = lazy(() => import('./admin/models/ModelsList').then((m) => ({ default: m.ModelsList })))
 const ProvidersPage = lazy(() => import('./admin/models/ProvidersPage').then((m) => ({ default: m.ProvidersPage })))
 const UsagePage = lazy(() => import('./admin/models/UsagePage').then((m) => ({ default: m.UsagePage })))
+const AgentModelsPage = lazy(() => import('./admin/models/AgentModelsPage').then((m) => ({ default: m.AgentModelsPage })))
 const ModelDetail = lazy(() => import('./admin/models/ModelDetail').then((m) => ({ default: m.ModelDetail })))
 const PromptToolsList = lazy(() =>
   import('./admin/prompt-tools/PromptToolsList').then((m) => ({ default: m.PromptToolsList })),
@@ -47,6 +48,10 @@ const VersionReview = lazy(() => import('./admin/code-tools/VersionReview').then
 const SkillsList = lazy(() => import('./admin/skills/SkillsList').then((m) => ({ default: m.SkillsList })))
 const SkillDetail = lazy(() => import('./admin/skills/SkillDetail').then((m) => ({ default: m.SkillDetail })))
 const SkillVersionReview = lazy(() => import('./admin/skills/SkillVersionReview').then((m) => ({ default: m.SkillVersionReview })))
+const AgentPromptsList = lazy(() => import('./admin/agent-prompts/AgentPromptsList').then((m) => ({ default: m.AgentPromptsList })))
+const AgentPromptDetail = lazy(() => import('./admin/agent-prompts/AgentPromptDetail').then((m) => ({ default: m.AgentPromptDetail })))
+const AgentPromptVersion = lazy(() => import('./admin/agent-prompts/AgentPromptVersion').then((m) => ({ default: m.AgentPromptVersion })))
+const AgentPromptEditor = lazy(() => import('./admin/agent-prompts/AgentPromptEditor').then((m) => ({ default: m.AgentPromptEditor })))
 
 const STORAGE_KEY = 'document-agent-user'
 const EMPTY_USER: UserInfo = { access_token: '', name: '', email: '', department: '' }
@@ -203,6 +208,7 @@ function App() {
               <Route index element={<ModelsList />} />
               <Route path="providers" element={<ProvidersPage />} />
               <Route path="usage" element={<UsagePage />} />
+              <Route path="agents" element={<AgentModelsPage />} />
               <Route path=":id" element={<ModelDetail />} />
             </Route>
             <Route
@@ -274,6 +280,38 @@ function App() {
               element={
                 <RequireArea area="skills">
                   <SkillVersionReview />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="agent-prompts"
+              element={
+                <RequireArea area="agent_prompts">
+                  <AgentPromptsList />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="agent-prompts/:agent"
+              element={
+                <RequireArea area="agent_prompts">
+                  <AgentPromptDetail />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="agent-prompts/:agent/new"
+              element={
+                <RequireArea area="agent_prompts">
+                  <AgentPromptEditor />
+                </RequireArea>
+              }
+            />
+            <Route
+              path="agent-prompts/:agent/versions/:id"
+              element={
+                <RequireArea area="agent_prompts">
+                  <AgentPromptVersion />
                 </RequireArea>
               }
             />

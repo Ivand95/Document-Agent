@@ -9,6 +9,7 @@ import { JsonField } from "../components/JsonField";
 import { isSuperAdmin } from "../components/permissionMatrix/matrixModel";
 import { CapabilityFields } from "./CapabilityFields";
 import { configErrorField, formConfig, formFromCapability, validateForm, type FormErrors } from "./capabilityForm";
+import { sqlErrorField, validateSqlForm, type SqlErrors } from "./sqlForm";
 
 const parseObject = (text: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } => {
   if (!text.trim()) return { ok: true, value: {} };
@@ -37,6 +38,7 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
   const [form, setForm] = useState(() => formFromCapability(capability));
   const [configText, setConfigText] = useState(() => JSON.stringify(capability.config ?? {}, null, 2));
   const [errors, setErrors] = useState<FormErrors>({});
+  const [sqlErrors, setSqlErrors] = useState<SqlErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -67,8 +69,10 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
 
   const save = async () => {
     const found = validateForm(form, { creating: false });
+    const foundSql = form.kind === "sql" ? validateSqlForm(form.sql) : {};
     setErrors(found);
-    if (Object.keys(found).length || (native && !parsedConfig.ok)) return;
+    setSqlErrors(foundSql);
+    if (Object.keys(found).length || Object.keys(foundSql).length || (native && !parsedConfig.ok)) return;
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -88,8 +92,10 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
       setSaved(true);
     } catch (e) {
       const message = apiErrorMessage(e);
-      const fieldName = native ? null : configErrorField(message);
-      if (fieldName) setErrors({ [fieldName]: message });
+      const sqlField = form.kind === "sql" ? sqlErrorField(message) : null;
+      const fieldName = native || sqlField ? null : configErrorField(message);
+      if (sqlField) setSqlErrors({ [sqlField]: message });
+      else if (fieldName) setErrors({ [fieldName]: message });
       else setError(message);
     } finally {
       setBusy(false);
@@ -102,6 +108,8 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
       <CapabilityFields
         form={form}
         errors={errors}
+        sqlErrors={sqlErrors}
+        showSqlAdvanced
         creating={false}
         savedGuard={formFromCapability(capability).guard}
         disabled={busy}
@@ -127,7 +135,7 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
       {skill ? (
         <p className="admin-muted">El contenido de la skill se configura en su propio editor; aquí solo sus datos comunes.</p>
       ) : (
-        !native && <p className="admin-msg admin-msg--warn">Las credenciales van en Conexiones, no aquí.</p>
+        !native && capability.kind !== "sql" && <p className="admin-msg admin-msg--warn">Las credenciales van en Conexiones, no aquí.</p>
       )}
       {error && (
         <p className="admin-msg admin-msg--error" role="alert">

@@ -6,7 +6,10 @@ import { useAdmin } from "../adminContext";
 import { adminContainer } from "../components/adminContainer";
 import { isSuperAdmin } from "../components/permissionMatrix/matrixModel";
 import { CapabilityFields } from "./CapabilityFields";
+import { sqlErrorField, validateSqlForm, type SqlErrors } from "./sqlForm";
 import { configErrorField, emptyForm, formConfig, validateForm, type CapabilityForm, type FormErrors } from "./capabilityForm";
+
+const KIND_CHOICES = { mcp: "Servidor MCP", cli: "CLI", sql: "Base de datos (SQL)" } as const;
 
 interface RegisterCapabilityDialogProps {
   open: boolean;
@@ -21,19 +24,22 @@ export const RegisterCapabilityDialog = ({ open, onCancel, onCreated }: Register
   const titleId = useId();
   const [form, setForm] = useState<CapabilityForm>(() => emptyForm("mcp"));
   const [errors, setErrors] = useState<FormErrors>({});
+  const [sqlErrors, setSqlErrors] = useState<SqlErrors>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
     const found = validateForm(form, { creating: true });
+    const foundSql = form.kind === "sql" ? validateSqlForm(form.sql) : {};
     setErrors(found);
-    if (Object.keys(found).length) return;
+    setSqlErrors(foundSql);
+    if (Object.keys(found).length || Object.keys(foundSql).length) return;
     setBusy(true);
     setError(null);
     try {
       const { data } = await createCapability(token, {
         key: form.key,
-        kind: form.kind === "cli" ? "cli" : "mcp",
+        kind: form.kind === "sql" ? "sql" : form.kind === "cli" ? "cli" : "mcp",
         name: form.name.trim(),
         description: form.description.trim(),
         risk: form.risk,
@@ -43,8 +49,10 @@ export const RegisterCapabilityDialog = ({ open, onCancel, onCreated }: Register
       onCreated(data);
     } catch (e) {
       const message = apiErrorMessage(e);
-      const fieldName = configErrorField(message);
-      if (fieldName) setErrors({ [fieldName]: message });
+      const sqlField = form.kind === "sql" ? sqlErrorField(message) : null;
+      const fieldName = sqlField ? null : configErrorField(message);
+      if (sqlField) setSqlErrors({ [sqlField]: message });
+      else if (fieldName) setErrors({ [fieldName]: message });
       else setError(message);
       setBusy(false);
     }
@@ -60,12 +68,12 @@ export const RegisterCapabilityDialog = ({ open, onCancel, onCreated }: Register
       fullWidth
       maxWidth="sm"
     >
-      <DialogTitle id={titleId}>Registrar MCP / CLI</DialogTitle>
+      <DialogTitle id={titleId}>Registrar capacidad</DialogTitle>
       <DialogContent>
         <div className="admin-field">
           <span>Tipo</span>
           <div className="admin-cap-filters" role="radiogroup" aria-label="Tipo">
-            {(["mcp", "cli"] as const).map((kind) => (
+            {(["mcp", "cli", "sql"] as const).map((kind) => (
               <Button
                 key={kind}
                 size="small"
@@ -76,9 +84,10 @@ export const RegisterCapabilityDialog = ({ open, onCancel, onCreated }: Register
                 onClick={() => {
                   setForm((current) => ({ ...emptyForm(kind), key: current.key, name: current.name, description: current.description, risk: current.risk, dataClass: current.dataClass }));
                   setErrors({});
+                  setSqlErrors({});
                 }}
               >
-                {kind === "mcp" ? "Servidor MCP" : "CLI"}
+                {KIND_CHOICES[kind]}
               </Button>
             ))}
           </div>
@@ -87,11 +96,12 @@ export const RegisterCapabilityDialog = ({ open, onCancel, onCreated }: Register
           form={form}
           errors={errors}
           creating
+          sqlErrors={sqlErrors}
           disabled={busy}
           minDataClass={superAdmin ? null : "sensitive"}
           onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
         />
-        <p className="admin-msg admin-msg--warn">Las credenciales van en Conexiones, no aquí.</p>
+        {form.kind !== "sql" && <p className="admin-msg admin-msg--warn">Las credenciales van en Conexiones, no aquí.</p>}
         <p className="admin-muted">Se crea desactivada; después se abre su detalle para revisar las operaciones.</p>
         {error && (
           <p className="admin-msg admin-msg--error" role="alert">

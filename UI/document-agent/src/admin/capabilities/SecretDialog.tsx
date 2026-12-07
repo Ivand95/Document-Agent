@@ -1,25 +1,26 @@
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle, IconButton } from "@mui/material";
 import Close from "@mui/icons-material/Close";
 import { useId, useState } from "react";
-import { setConnectionSecret, type Connection } from "../../utils/api/capabilities";
+import { setConnectionSecret, type CapabilityKind, type Connection } from "../../utils/api/capabilities";
 import { apiErrorMessage } from "../../utils/apiError";
 import { useAdmin } from "../adminContext";
 import { adminContainer } from "../components/adminContainer";
 import { MAX_SECRET_FIELDS, initialSecretRows, secretPayload, type SecretRow } from "./connectionForm";
 
 interface SecretDialogProps {
+  capabilityKind: CapabilityKind;
   connection: Connection;
   onCancel: () => void;
   onSaved: (connection: Connection) => void;
 }
 
 /** Write-only secret (spec §6.3). Mounted only while open: the values disappear when it closes. */
-export const SecretDialog = ({ connection, onCancel, onSaved }: SecretDialogProps) => {
+export const SecretDialog = ({ capabilityKind, connection, onCancel, onSaved }: SecretDialogProps) => {
   const { token } = useAdmin();
   const titleId = useId();
   const base = useId();
   const [rows, setRows] = useState<SecretRow[]>(() => {
-    const initial = initialSecretRows(connection.auth_type);
+    const initial = initialSecretRows(connection.auth_type, capabilityKind);
     return initial.length ? initial : [{ key: "", value: "" }];
   });
   const [busy, setBusy] = useState(false);
@@ -29,7 +30,7 @@ export const SecretDialog = ({ connection, onCancel, onSaved }: SecretDialogProp
     setRows((current) => current.map((row, i) => (i === index ? { ...row, ...patch } : row)));
 
   const save = async () => {
-    const payload = secretPayload(connection.auth_type, rows);
+    const payload = secretPayload(connection.auth_type, rows, capabilityKind);
     if (!payload.ok) {
       setError(payload.error);
       return;

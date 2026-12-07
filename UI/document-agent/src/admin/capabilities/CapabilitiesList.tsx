@@ -100,7 +100,7 @@ export const CapabilitiesList = () => {
             {syncing ? "Sincronizando…" : "Sincronizar nativas"}
           </Button>
           <Button variant="contained" size="small" onClick={() => setDialog((d) => ({ open: true, key: d.key + 1 }))}>
-            + Registrar MCP / CLI
+            + Registrar capacidad
           </Button>
         </div>
       </div>
