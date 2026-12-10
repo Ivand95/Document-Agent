@@ -4,7 +4,13 @@ import KeyboardArrowDown from "@mui/icons-material/KeyboardArrowDown";
 import { useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { AudioMessageContent, DocumentMessageContent, Message, ReportExtras } from "./chatTypes";
+import type {
+  AudioMessageContent,
+  DocumentMessageContent,
+  Message,
+  ReportExtras,
+  WebSource,
+} from "./chatTypes";
 import { ReportFileLink } from "./ReportFileLink";
 import { unverifiedTitle } from "./reportRules";
 
@@ -120,8 +126,50 @@ const MessageReferences = ({ content }: { content: Message["content"] }) => {
 };
 
 /** The files an answer used (documents agent); none for reopened history */
-const usedFiles = (content: Message["content"]): { id: string; filename: string }[] =>
-  typeof content === "object" && content !== null && "attachments" in content && Array.isArray(content.attachments) ? content.attachments : [];
+const usedFiles = (
+  content: Message["content"],
+): { id: string; filename: string }[] =>
+  typeof content === "object" &&
+  content !== null &&
+  "attachments" in content &&
+  Array.isArray(content.attachments)
+    ? content.attachments
+    : [];
+
+/** The web pages an answer used (documents path with web search); none for reopened history */
+const webSources = (content: Message["content"]): WebSource[] =>
+  isDocumentContent(content) && Array.isArray(content.web_sources)
+    ? content.web_sources
+    : [];
+
+const domainOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+};
+
+const WebSources = ({ sources }: { sources: WebSource[] }) => (
+  <div className="msg-web">
+    <span className="msg-web-title">🌐 Fuentes web</span>
+    <ul className="msg-web-list">
+      {sources.map((source, i) => (
+        <li key={`${i}:${source.url}`}>
+          <a
+            href={source.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="msg-web-link"
+          >
+            {source.title}
+          </a>{" "}
+          <span className="msg-web-domain">{domainOf(source.url)}</span>
+        </li>
+      ))}
+    </ul>
+  </div>
+);
 
 const ReportDetails = ({ report }: { report: ReportExtras }) => (
   <div className="msg-report">
@@ -137,8 +185,14 @@ const ReportDetails = ({ report }: { report: ReportExtras }) => (
     )}
     {(report.skill || report.format) && (
       <div className="msg-report-tags">
-        {report.skill && <span className="msg-report-tag">Procedimiento: {report.skill}</span>}
-        {report.format && <span className="msg-report-tag">Formato: {report.format.toUpperCase()}</span>}
+        {report.skill && (
+          <span className="msg-report-tag">Procedimiento: {report.skill}</span>
+        )}
+        {report.format && (
+          <span className="msg-report-tag">
+            Formato: {report.format.toUpperCase()}
+          </span>
+        )}
       </div>
     )}
     {report.file && <ReportFileLink file={report.file} />}
@@ -147,42 +201,66 @@ const ReportDetails = ({ report }: { report: ReportExtras }) => (
 
 // ---- MessageBubble ----
 
-export const MessageBubble = ({ msg }: { msg: Message }) => (
-  <div
-    className={`chat-message chat-message--${msg.role}`}
-    role="article"
-    aria-label={msg.role === "user" ? "Tu mensaje" : "Respuesta del agente"}
-  >
-    {msg.role === "assistant" && (
-      <div className="chat-message-avatar" aria-hidden>
-        <AutoAwesome sx={{ fontSize: 28 }} />
+export const MessageBubble = ({ msg }: { msg: Message }) => {
+  const sources = msg.role === "assistant" ? webSources(msg.content) : [];
+  return (
+    <div
+      className={`chat-message chat-message--${msg.role}`}
+      role="article"
+      aria-label={msg.role === "user" ? "Tu mensaje" : "Respuesta del agente"}
+    >
+      {msg.role === "assistant" && (
+        <div className="chat-message-avatar" aria-hidden>
+          <AutoAwesome sx={{ fontSize: 28 }} />
+        </div>
+      )}
+      <div className="chat-message-bubble">
+        <div className="chat-message-content">
+          <Markdown
+            remarkPlugins={[remarkGfm]}
+            // Model output is untrusted: an image loads (and can leak data) on its own, so none is rendered,
+            // and links show only their text
+            disallowedElements={["img"]}
+            components={{ a: ({ children }) => <>{children}</> }}
+          >
+            {msg.content.answer}
+          </Markdown>
+        </div>
+        {msg.role === "assistant" && usedFiles(msg.content).length > 0 && (
+          <p className="msg-used-files">
+            📎 Usó:{" "}
+            {usedFiles(msg.content)
+              .map((f) => f.filename)
+              .join(", ")}
+          </p>
+        )}
+        {msg.role === "assistant" && msg.models && msg.models.length > 0 && (
+          <p className="msg-models">
+            {msg.models.length === 1 ? "Modelo" : "Modelos"}:{" "}
+            {msg.models.join(", ")}
+          </p>
+        )}
+        {msg.role === "assistant" && msg.report && (
+          <ReportDetails report={msg.report} />
+        )}
+        {msg.role === "assistant" && (
+          <MessageReferences content={msg.content} />
+        )}
+        {msg.role === "assistant" && sources.length > 0 && (
+          <WebSources sources={sources} />
+        )}
+        {msg.timestamp && (
+          <time
+            className="chat-message-time"
+            dateTime={msg.timestamp.toISOString()}
+          >
+            {msg.timestamp.toLocaleTimeString("es-ES", {
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
+          </time>
+        )}
       </div>
-    )}
-    <div className="chat-message-bubble">
-      <div className="chat-message-content">
-        <Markdown
-          remarkPlugins={[remarkGfm]}
-          // Model output is untrusted: an image loads (and can leak data) on its own, so none is rendered,
-          // and links show only their text
-          disallowedElements={["img"]}
-          components={{ a: ({ children }) => <>{children}</> }}
-        >
-          {msg.content.answer}
-        </Markdown>
-      </div>
-      {msg.role === "assistant" && usedFiles(msg.content).length > 0 && (
-        <p className="msg-used-files">📎 Usó: {usedFiles(msg.content).map((f) => f.filename).join(", ")}</p>
-      )}
-      {msg.role === "assistant" && msg.models && msg.models.length > 0 && (
-        <p className="msg-models">{msg.models.length === 1 ? "Modelo" : "Modelos"}: {msg.models.join(", ")}</p>
-      )}
-      {msg.role === "assistant" && msg.report && <ReportDetails report={msg.report} />}
-      {msg.role === "assistant" && <MessageReferences content={msg.content} />}
-      {msg.timestamp && (
-        <time className="chat-message-time" dateTime={msg.timestamp.toISOString()}>
-          {msg.timestamp.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}
-        </time>
-      )}
     </div>
-  </div>
-);
+  );
+};

@@ -1257,6 +1257,41 @@
   color: var(--chat-text-muted);
 }
 
+.msg-web {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--chat-border);
+  font-size: 0.8125rem;
+}
+
+.msg-web-title {
+  color: var(--chat-text-muted);
+  font-weight: 500;
+}
+
+.msg-web-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.msg-web-link {
+  color: var(--chat-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  word-break: break-word;
+}
+
+.msg-web-link:hover {
+  color: var(--chat-accent);
+}
+
+.msg-web-domain {
+  color: var(--chat-text-muted);
+}
+
 .chat-drop-overlay {
   position: absolute;
   inset: 0;

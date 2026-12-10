@@ -3,8 +3,10 @@ import type { Capability } from "../../utils/api/capabilities";
 import {
   configErrorField,
   emptyForm,
+  forbiddenAddress,
   formConfig,
   formFromCapability,
+  hostList,
   isLocalHost,
   rawHost,
   validateForm,
@@ -220,5 +222,94 @@ describe("sql capabilities", () => {
     expect(config.host).toBe("h");
     expect(config.schemas).toEqual(["dbo"]);
     expect(config).not.toHaveProperty("rate_per_minute");
+  });
+});
+
+describe("hostList", () => {
+  it("normalises like the backend: trimmed, lowercase, no final dot, unique, sorted", () => {
+    expect(hostList(" Auth.Example.com. \n\nlogin.example.com\nauth.example.com\nb.example.com..\n")).toEqual([
+      "auth.example.com",
+      "b.example.com",
+      "login.example.com",
+    ]);
+    expect(hostList("")).toEqual([]);
+  });
+});
+
+describe("forbiddenAddress", () => {
+  it("refuses link-local, multicast, unspecified and reserved IPs", () => {
+    for (const host of ["169.254.169.254", "224.0.0.1", "239.1.1.1", "240.0.0.1", "255.255.255.255", "0.0.0.0", "fe80::1", "[fe80::1]", "ff02::1", "::"]) {
+      expect(forbiddenAddress(host), host).toBe(true);
+    }
+  });
+
+  it("sees through IPv4-mapped IPv6 in hex form", () => {
+    expect(forbiddenAddress("[::ffff:a9fe:a9fe]")).toBe(true);
+    expect(forbiddenAddress("::ffff:808:808")).toBe(false);
+  });
+
+  it("accepts names and ordinary addresses", () => {
+    for (const host of ["auth.example.com", "10.0.0.1", "8.8.8.8", "::1", "mcp"]) {
+      expect(forbiddenAddress(host), host).toBe(false);
+    }
+  });
+});
+
+describe("extra hosts", () => {
+  const mcp = (over: Partial<ReturnType<typeof emptyForm>>) => ({
+    ...emptyForm("mcp"),
+    name: "X",
+    url: "https://mcp.example.com",
+    ...over,
+  });
+
+  it("reads them from the config, one per line", () => {
+    const form = formFromCapability(
+      capability({ config: { transport: "streamable_http", url: "https://mcp.example.com", extra_hosts: ["a.example.com", "b.example.com"] } }),
+    );
+    expect(form.extraHosts).toBe("a.example.com\nb.example.com");
+    expect(emptyForm("mcp").extraHosts).toBe("");
+  });
+
+  it("sends them normalised with streamable_http and leaves them out when empty", () => {
+    expect(formConfig(mcp({ extraHosts: "B.example.com\na.example.com" })).extra_hosts).toEqual(["a.example.com", "b.example.com"]);
+    expect(formConfig(mcp({ extraHosts: "  " }))).not.toHaveProperty("extra_hosts");
+  });
+
+  it("never sends them with stdio, not even the saved ones", () => {
+    const config = formConfig(mcp({ transport: "stdio", command: "srv", extraHosts: "a.example.com" }), {
+      extra_hosts: ["old.example.com"],
+      rate_per_minute: 5,
+    });
+    expect(config).not.toHaveProperty("extra_hosts");
+    expect(config.rate_per_minute).toBe(5);
+  });
+
+  it("validates count and shape", () => {
+    expect(validateForm(mcp({ extraHosts: "a.com\nb.com\nc.com\nd.com\ne.com" }), { creating: false }).extraHosts).toBeUndefined();
+    expect(validateForm(mcp({ extraHosts: "a.com\nb.com\nc.com\nd.com\ne.com\nf.com" }), { creating: false }).extraHosts).toBe(
+      "Como máximo 5 hosts.",
+    );
+    expect(validateForm(mcp({ extraHosts: "https://a.com" }), { creating: false }).extraHosts).toBe(
+      '"https://a.com" no es un nombre de host válido (sin https://, puerto ni ruta).',
+    );
+    expect(validateForm(mcp({ extraHosts: "a.com:8443" }), { creating: false }).extraHosts).toContain("a.com:8443");
+    expect(validateForm(mcp({ extraHosts: "169.254.169.254" }), { creating: false }).extraHosts).toContain("169.254.169.254");
+  });
+
+  it("ignores them with stdio", () => {
+    expect(validateForm(mcp({ transport: "stdio", command: "srv", extraHosts: "https://bad" }), { creating: false }).extraHosts).toBeUndefined();
+  });
+
+  it("refuses a URL at a forbidden address", () => {
+    expect(validateForm(mcp({ url: "https://169.254.169.254/mcp" }), { creating: false }).url).toBe(
+      "La URL no puede apuntar a una dirección link-local, multicast o reservada.",
+    );
+  });
+
+  it("maps the backend's errors to the right field", () => {
+    expect(configErrorField("config: extra_hosts: 'x' no es un nombre de host (sin esquema, puerto ni ruta)")).toBe("extraHosts");
+    expect(configErrorField("url y extra_hosts solo se usan con streamable_http")).toBe("extraHosts");
+    expect(configErrorField("url no puede apuntar a una dirección link-local, multicast o reservada")).toBe("url");
   });
 });

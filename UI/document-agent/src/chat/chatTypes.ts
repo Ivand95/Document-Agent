@@ -12,6 +12,12 @@ export interface AudioMessageContent {
   tags: string;
 }
 
+/** A web page an answer used (documents path with web search): from the tool's output, never the model's text */
+export interface WebSource {
+  title: string;
+  url: string;
+}
+
 export interface DocumentMessageContent {
   answer: string;
   department_reference: string;
@@ -20,6 +26,8 @@ export interface DocumentMessageContent {
   tags: string;
   /** The files this answer used (documents agent with attachments) */
   attachments?: { id: string; filename: string }[];
+  /** The web pages this answer used (web search); none for reopened history */
+  web_sources?: WebSource[];
 }
 
 export interface Message {

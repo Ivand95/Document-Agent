@@ -10,6 +10,8 @@ import { isSuperAdmin } from "../components/permissionMatrix/matrixModel";
 import { CapabilityFields } from "./CapabilityFields";
 import { configErrorField, formConfig, formFromCapability, validateForm, type FormErrors } from "./capabilityForm";
 import { sqlErrorField, validateSqlForm, type SqlErrors } from "./sqlForm";
+import { WebSearchFields } from "./WebSearchFields";
+import { WEB_SEARCH_KEY, validateWebSearchForm, webSearchConfig, webSearchFormFromConfig, type WebSearchErrors } from "./webSearchForm";
 
 const parseObject = (text: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } => {
   if (!text.trim()) return { ok: true, value: {} };
@@ -29,14 +31,16 @@ interface GeneralTabProps {
   onSaved: (capability: Capability) => void;
 }
 
-/** Spec §6.3 General: the §6.2 form; native tools edit their config as JSON (checked against their schema
- * by the backend). Skills edit only the common fields here (their content has its own editor); prompt tools
+/** Spec §6.3 General: the §6.2 form; native tools edit their config as JSON checked by the backend against their schema; web_search uses
+ * WebSearchFields instead. Skills edit only the common fields here (their content has its own editor); prompt tools
  * and code tools are configured in their own editors. */
 export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
   const { token, permissions } = useAdmin();
   const superAdmin = isSuperAdmin(permissions.roles);
   const [form, setForm] = useState(() => formFromCapability(capability));
   const [configText, setConfigText] = useState(() => JSON.stringify(capability.config ?? {}, null, 2));
+  const [webForm, setWebForm] = useState(() => webSearchFormFromConfig(capability.config ?? {}));
+  const [webErrors, setWebErrors] = useState<WebSearchErrors>({});
   const [errors, setErrors] = useState<FormErrors>({});
   const [sqlErrors, setSqlErrors] = useState<SqlErrors>({});
   const [error, setError] = useState<string | null>(null);
@@ -64,6 +68,7 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
   }
 
   const native = capability.kind === "tool";
+  const webSearch = native && capability.key === WEB_SEARCH_KEY;
   const skill = capability.kind === "skill";
   const parsedConfig = parseObject(configText);
 
@@ -72,7 +77,10 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
     const foundSql = form.kind === "sql" ? validateSqlForm(form.sql) : {};
     setErrors(found);
     setSqlErrors(foundSql);
-    if (Object.keys(found).length || Object.keys(foundSql).length || (native && !parsedConfig.ok)) return;
+    const foundWeb = webSearch ? validateWebSearchForm(webForm) : {};
+    setWebErrors(foundWeb);
+    if (Object.keys(found).length || Object.keys(foundSql).length || Object.keys(foundWeb).length) return;
+    if (native && !webSearch && !parsedConfig.ok) return;
     setBusy(true);
     setError(null);
     setSaved(false);
@@ -83,7 +91,11 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
     };
     // A skill's config belongs to its own editor: the backend rejects it here
     if (!skill) {
-      body.config = native ? (parsedConfig.ok ? parsedConfig.value : capability.config) : formConfig(form, capability.config);
+      body.config = webSearch
+        ? webSearchConfig(webForm)
+        : native
+          ? (parsedConfig.ok ? parsedConfig.value : capability.config)
+          : formConfig(form, capability.config);
     }
     if (form.dataClass !== capability.data_class) body.data_class = form.dataClass;
     try {
@@ -119,7 +131,19 @@ export const GeneralTab = ({ capability, onSaved }: GeneralTabProps) => {
           setSaved(false);
         }}
       />
-      {native && (
+      {webSearch && (
+        <WebSearchFields
+          form={webForm}
+          errors={webErrors}
+          disabled={busy}
+          capabilityId={capability.id}
+          onChange={(patch) => {
+            setWebForm((current) => ({ ...current, ...patch }));
+            setSaved(false);
+          }}
+        />
+      )}
+      {native && !webSearch && (
         <JsonField
           label="Configuración (JSON)"
           value={configText}

@@ -1,7 +1,7 @@
 // src/chat/chatProtocol.ts
 import type { Attachment } from "../utils/api/attachments";
 import type { SavedConversation } from "../utils/api/conversations";
-import { textContent, type McpToggle, type Message, type MessageRole, type ReportExtras, type ReportFile } from "./chatTypes";
+import { textContent, type DocumentMessageContent, type McpToggle, type Message, type MessageRole, type ReportExtras, type ReportFile, type WebSource } from "./chatTypes";
 
 /** One entry of ready.history (app/conversations/manager.py history) */
 export interface HistoryEntry {
@@ -70,6 +70,33 @@ const mcpOf = (value: unknown): McpToggle | null => {
   };
 };
 
+/** The answer's web pages, keeping only http(s) links: they are rendered as real links */
+export const webSourcesOf = (value: unknown): WebSource[] => {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item) => {
+    if (typeof item !== "object" || item === null) return [];
+    const { title, url } = item as Record<string, unknown>;
+    if (typeof url !== "string") return [];
+    try {
+      const protocol = new URL(url).protocol;
+      if (protocol !== "https:" && protocol !== "http:") return [];
+    } catch {
+      return [];
+    }
+    const cleanTitle = typeof title === "string" ? title.trim() : "";
+    return [{ title: cleanTitle || url, url }];
+  });
+};
+
+/** An answer's content, its web_sources (if any) cleaned */
+const answerContent = (content: unknown): Message["content"] => {
+  if (typeof content === "string") return textContent(content);
+  const c = content as Message["content"];
+  return typeof c === "object" && c !== null && "web_sources" in c
+    ? ({ ...c, web_sources: webSourcesOf((c as { web_sources: unknown }).web_sources) } as DocumentMessageContent)
+    : c;
+};
+
 /** A server frame as a typed event; null when it isn't a JSON object */
 export const parseFrame = (raw: string): ServerEvent | null => {
   let data: unknown;
@@ -94,7 +121,7 @@ export const parseFrame = (raw: string): ServerEvent | null => {
         kind: "answer",
         conversationId: text(frame.conversation_id),
         // A plain-text answer (e.g. from a non-document agent) is wrapped like the history's
-        content: typeof frame.content === "string" ? textContent(frame.content) : (frame.content as Message["content"]),
+        content: answerContent(frame.content),
         attachments: Array.isArray(frame.attachments) ? attachmentsOf(frame.attachments) : null,
         report: reportOf(frame),
         mode: text(frame.mode),
@@ -119,7 +146,8 @@ export const parseFrame = (raw: string): ServerEvent | null => {
   }
 };
 
-/** A reopened conversation's history: plain text (the server keeps no references nor times) */
+/** A reopened conversation's history: plain text (the server keeps no references nor times).
+ *  If entries ever carry web_sources (backend request pending), run them through webSourcesOf before rendering links. */
 export const historyToMessages = (history: HistoryEntry[]): Message[] =>
   history
     .filter((entry) => entry.role === "user" || entry.role === "assistant")

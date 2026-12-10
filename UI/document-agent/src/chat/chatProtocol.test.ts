@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authFrame, historyToMessages, mcpToggleFrame, mcpsFrame, messageFrame, parseFrame } from "./chatProtocol";
+import { authFrame, historyToMessages, mcpToggleFrame, mcpsFrame, messageFrame, parseFrame, webSourcesOf } from "./chatProtocol";
 import { textContent } from "./chatTypes";
 
 describe("authFrame", () => {
@@ -198,5 +198,38 @@ describe("reports frames", () => {
   it("builds the MCP frames", () => {
     expect(JSON.parse(mcpsFrame())).toEqual({ type: "mcps" });
     expect(JSON.parse(mcpToggleFrame("meta", false))).toEqual({ type: "mcp_toggle", key: "meta", enabled: false });
+  });
+});
+
+describe("webSourcesOf", () => {
+  it("keeps http(s) links only, with the URL as a default title", () => {
+    expect(
+      webSourcesOf([
+        { title: "BOE", url: "https://www.boe.es/a" },
+        { title: "", url: "http://example.com/b" },
+        { title: "Malo", url: "javascript:alert(1)" },
+        { title: "Roto", url: "no es una url" },
+        { title: "Sin url" },
+        "texto",
+        null,
+      ]),
+    ).toEqual([
+      { title: "BOE", url: "https://www.boe.es/a" },
+      { title: "http://example.com/b", url: "http://example.com/b" },
+    ]);
+    expect(webSourcesOf(undefined)).toEqual([]);
+  });
+
+  it("is applied to an answer's content", () => {
+    const content = {
+      answer: "a",
+      document_reference: "",
+      section_reference: "",
+      department_reference: "",
+      tags: "",
+      web_sources: [{ title: "X", url: "javascript:x" }, { title: "Y", url: "https://y.com" }],
+    };
+    const event = parseFrame(JSON.stringify({ type: "answer", conversation_id: "c1", content }));
+    expect(event).toMatchObject({ kind: "answer", content: { web_sources: [{ title: "Y", url: "https://y.com" }] } });
   });
 });

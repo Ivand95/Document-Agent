@@ -119,12 +119,28 @@ export const CapabilityFields = ({ form, errors, creating, disabled, minDataClas
             </select>,
           )}
           {form.transport === "streamable_http"
-            ? field(
-                "url",
-                "URL del servidor",
-                <input {...props("url")} type="url" value={form.url} maxLength={500} placeholder="https://…" onChange={(e) => onChange({ url: e.target.value })} />,
-                "https, salvo para servidores locales.",
-              )
+            ? (
+              <>
+                {field(
+                  "url",
+                  "URL del servidor",
+                  <input {...props("url")} type="url" value={form.url} maxLength={500} placeholder="https://…" onChange={(e) => onChange({ url: e.target.value })} />,
+                  "https, salvo para servidores locales.",
+                )}
+                {field(
+                  "extraHosts",
+                  "Hosts adicionales",
+                  <textarea
+                    {...props("extraHosts")}
+                    rows={3}
+                    value={form.extraHosts}
+                    placeholder="auth.ejemplo.com"
+                    onChange={(e) => onChange({ extraHosts: e.target.value })}
+                  />,
+                  "Por ejemplo, el servidor OAuth en otro dominio. Hasta 5, uno por línea, sin https:// ni rutas.",
+                )}
+              </>
+            )
             : (
               <>
                 {field(

@@ -21,6 +21,8 @@ export interface CapabilityForm {
   timeout: string;
   /** Read-only guard of an MCP (app/capabilities/guards.py); "" = none */
   guard: string;
+  /** Other hosts an MCP over HTTP may reach (config extra_hosts), one per line */
+  extraHosts: string;
   /** The database fields (kind sql only; empty otherwise) */
   sql: SqlForm;
 }
@@ -31,6 +33,9 @@ const KEY = /^[a-z][a-z0-9_]{1,62}$/; // app/capabilities/catalog.py KEY_PATTERN
 const PLAIN_FILENAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/; // app/capabilities/configs.py
 const GUARD = /^[a-z][a-z0-9_]{1,40}$/; // app/capabilities/configs.py MCPConfig.guard
 const MAX_ARGS = 20;
+const MAX_EXTRA_HOSTS = 5; // app/capabilities/configs.py MCPConfig.extra_hosts
+// app/capabilities/configs.py HOSTNAME: labels of letters, digits and inner hyphens; no scheme, port or path
+const HOSTNAME = /^(?=.{1,253}$)([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 export const emptyForm = (kind: "mcp" | "cli" | "sql"): CapabilityForm => ({
   key: "",
@@ -46,6 +51,7 @@ export const emptyForm = (kind: "mcp" | "cli" | "sql"): CapabilityForm => ({
   executable: "",
   timeout: "30",
   guard: "",
+  extraHosts: "",
   sql: emptySqlForm(),
 });
 
@@ -71,6 +77,7 @@ export const formFromCapability = (capability: Capability): CapabilityForm => {
     executable: text(config.executable),
     timeout: typeof config.timeout_seconds === "number" ? String(config.timeout_seconds) : "30",
     guard: text(config.guard),
+    extraHosts: Array.isArray(config.extra_hosts) ? config.extra_hosts.map(String).join("\n") : "",
     sql: capability.kind === "sql" ? sqlFormFromConfig(config) : emptySqlForm(),
   };
 };
@@ -131,6 +138,43 @@ export const isLocalHost = (host: string): boolean => {
   return loopback || (v6[0] & 0xfe00) === 0xfc00 || (v6[0] & 0xffc0) === 0xfe80;
 };
 
+/** IPv4 ranges the backend's _forbidden_address refuses: link-local, multicast, reserved, unspecified */
+const FORBIDDEN_V4: [number, number][] = [
+  [0xa9fe0000, 16], // 169.254.0.0/16 link-local (cloud metadata)
+  [0xe0000000, 4], // 224.0.0.0/4 multicast
+  [0xf0000000, 4], // 240.0.0.0/4 reserved (includes 255.255.255.255)
+  [0x00000000, 32], // 0.0.0.0
+];
+
+/** The backend's _forbidden_address (app/capabilities/configs.py), for the common cases: an IP that no MCP
+ * server lives at. Names are never forbidden here. Brackets allowed for IPv6. */
+export const forbiddenAddress = (host: string): boolean => {
+  const h = host.replace(/^\[(.*)\]$/, "$1").toLowerCase();
+  const v4 = ipv4(h);
+  if (v4) {
+    const address = ((v4[0] << 24) | (v4[1] << 16) | (v4[2] << 8) | v4[3]) >>> 0;
+    return FORBIDDEN_V4.some((range) => inV4(address, range));
+  }
+  const v6 = h.includes(":") ? ipv6(h) : null;
+  if (!v6) return false;
+  if (v6.slice(0, 5).every((g) => g === 0) && v6[5] === 0xffff) {
+    const mapped = ((v6[6] << 16) | v6[7]) >>> 0;
+    return FORBIDDEN_V4.some((range) => inV4(mapped, range));
+  }
+  return v6.every((g) => g === 0) || (v6[0] & 0xffc0) === 0xfe80 || (v6[0] & 0xff00) === 0xff00;
+};
+
+/** The extra hosts as the backend stores them: trimmed, lowercase, without a final dot, unique, sorted */
+export const hostList = (value: string): string[] =>
+  [...new Set(value.split("\n").map((h) => h.trim().toLowerCase().replace(/\.+$/, "")).filter(Boolean))].sort();
+
+const extraHostsError = (value: string): string | null => {
+  const hosts = hostList(value);
+  if (hosts.length > MAX_EXTRA_HOSTS) return `Como máximo ${MAX_EXTRA_HOSTS} hosts.`;
+  const bad = hosts.find((host) => !HOSTNAME.test(host) || forbiddenAddress(host));
+  return bad === undefined ? null : `"${bad}" no es un nombre de host válido (sin https://, puerto ni ruta).`;
+};
+
 /** The host exactly as typed in a URL's authority (no userinfo, no port), or null */
 export const rawHost = (url: string): string | null => {
   const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)/i.exec(url.trim())?.[1];
@@ -163,6 +207,7 @@ const urlError = (value: string): string | null => {
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return "Debe empezar por https://.";
   if (url.username || url.password) return "Sin usuario ni contraseña: van en el secreto de la conexión.";
+  if (forbiddenAddress(rawHost(value) ?? "")) return "La URL no puede apuntar a una dirección link-local, multicast o reservada.";
   if (url.protocol === "http:" && !isLocalHost(rawHost(value) ?? "")) {
     return "Debe usar https (http solo para servidores locales).";
   }
@@ -186,6 +231,8 @@ export const validateForm = (form: CapabilityForm, options: { creating: boolean 
     if (form.transport === "streamable_http") {
       const problem = urlError(form.url);
       if (problem) errors.url = problem;
+      const hostsProblem = extraHostsError(form.extraHosts);
+      if (hostsProblem) errors.extraHosts = hostsProblem;
     } else {
       if (!PLAIN_FILENAME.test(form.command)) errors.command = "Solo el nombre del ejecutable, sin rutas ni espacios.";
       const args = argList(form.args);
@@ -199,7 +246,7 @@ export const validateForm = (form: CapabilityForm, options: { creating: boolean 
   return errors;
 };
 
-const FORM_KEYS = ["transport", "url", "command", "args", "executable", "timeout_seconds", "guard"];
+const FORM_KEYS = ["transport", "url", "command", "args", "executable", "timeout_seconds", "guard", "extra_hosts"];
 
 /** The config to send. `base`: the current config, whose other keys (rate_per_minute…) are kept. */
 export const formConfig = (form: CapabilityForm, base: Record<string, unknown> = {}): Record<string, unknown> => {
@@ -209,12 +256,16 @@ export const formConfig = (form: CapabilityForm, base: Record<string, unknown> =
   if (form.kind === "sql") return sqlConfig(form.sql);
   if (form.kind !== "mcp") return { ...base };
   const guard = form.guard ? { guard: form.guard } : {};
+  const hosts = hostList(form.extraHosts);
+  const extra = hosts.length ? { extra_hosts: hosts } : {};
   return form.transport === "streamable_http"
-    ? { transport: form.transport, url: form.url.trim(), timeout_seconds, ...guard, ...kept }
+    ? { transport: form.transport, url: form.url.trim(), timeout_seconds, ...guard, ...extra, ...kept }
     : { transport: form.transport, command: form.command.trim(), args: argList(form.args), timeout_seconds, ...guard, ...kept };
 };
 
 const FIELD_PATTERNS: [RegExp, keyof CapabilityForm][] = [
+  [/\bextra_hosts\b/, "extraHosts"],
+  [/link-local/, "url"],
   [/\btimeout_seconds\b/, "timeout"],
   [/\burl\b/, "url"],
   [/\bcommand\b/, "command"],
