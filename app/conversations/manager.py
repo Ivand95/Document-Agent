@@ -21,6 +21,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from attachments import store as attachment_store
 from conversations import files, requirements, service
+from providers import effort
 
 log = logging.getLogger("main")
 
@@ -57,6 +58,7 @@ class Live:
     requirements: dict = field(default_factory=dict)
     attachments: list = field(default_factory=list)  # public metadata of the conversation's attachments
     mcps_off: set = field(default_factory=set)
+    effort: str | None = None  # the reasoning effort chosen for this conversation (providers/effort.py)
     last_active: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     socket: object = None
@@ -121,11 +123,20 @@ def _forget(live: Live) -> None:
     attachment_store.drop(live.user_id, live.attachment_ids, live.id)
 
 
+def _saved_effort(value) -> str | None:
+    """A saved choice that is no longer a level falls back to no choice (the lowest)."""
+    try:
+        return effort.validate_choice(value)
+    except ValueError:
+        return None
+
+
 async def _wake(row: dict, graph) -> Live:
     state = await asyncio.to_thread(service.state_of, row)
     live = Live(id=row["id"], user_id=str(row["user_id"]), agent=row["agent_key"], graph=graph, saved=True,
                 title=service.title(row), requirements=row.get("requirements") or {},
-                attachments=state.get("attachments") or [], mcps_off=set(state.get("mcps_off") or []))
+                attachments=state.get("attachments") or [], mcps_off=set(state.get("mcps_off") or []),
+                effort=_saved_effort(state.get("effort")))
     values = {"messages": _to_messages(state.get("messages") or []), **(state.get("extra") or {})}
     if getattr(graph, "checkpointer", None) is not None:
         await graph.aupdate_state(live.config(), values, as_node=LAST_NODE[live.agent])
@@ -255,7 +266,8 @@ async def save(live: Live, question: str, used: dict) -> None:
     if not live.title:
         live.title = service.title_of(question)
     state = {"messages": messages, "extra": {k: values[k] for k in EXTRA_KEYS.get(live.agent, ()) if k in values},
-             "attachments": live.attachments, "mcps_off": sorted(live.mcps_off)}
+             "attachments": live.attachments, "mcps_off": sorted(live.mcps_off),
+             "effort": live.effort}
     await asyncio.to_thread(service.save, live.id, live.user_id, live.agent, live.title, state, live.requirements,
                             live.attachment_ids, len(messages), live.saved)
     live.saved = True

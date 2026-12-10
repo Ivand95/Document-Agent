@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 
 from core import llm
 from core.config import CHAT_MODEL, SUPABASE_SCHEMA, _plain, global_supabase_client
-from providers import gateway, registry
+from providers import effort, gateway, registry
 from providers.gateway import ModelError
 from rbac.model import Access
 
@@ -233,7 +233,9 @@ def available(access: Access, agent: str, data_class: str = "public") -> list[di
         if model is None:
             model = gateway.core_model(llm.parse_model(ref).model)
         out.append({"model": ref, "name": model.name or ref, "provider": model.provider,
-                    "max_data_class": model.max_data_class, "supports_vision": model.supports_vision})
+                    "max_data_class": model.max_data_class, "supports_vision": model.supports_vision,
+                    # Reasoning effort a conversation may pick on it, lowest first ("auto" last); [] takes none
+                    "efforts": effort.options(model.efforts, model.effort_auto)})
     return out
 
 

@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 DataClass = Literal["public", "internal", "sensitive"]
+# providers/effort.py LEVELS
+EffortLevel = Literal["none", "minimal", "low", "medium", "high", "xhigh"]
 
 
 class ProviderUpdate(BaseModel):
@@ -38,3 +40,6 @@ class ModelUpdate(BaseModel):
     supports_tools: bool | None = None
     supports_json_schema: bool | None = None
     supports_vision: bool | None = None
+    # Reasoning effort levels users may pick ([] : the model takes none) and whether they may pick "auto"
+    reasoning_efforts: list[EffortLevel] | None = Field(None, max_length=6)
+    reasoning_auto: bool | None = None

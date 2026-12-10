@@ -17,6 +17,7 @@ from capabilities import registry as capability_registry
 from capabilities.catalog import DATA_CLASSES
 from core import llm
 from core.config import SUPABASE_SCHEMA, global_supabase_client
+from providers import effort
 from rbac import catalog as rbac_catalog
 from rbac.service import valid_uuid
 
@@ -26,7 +27,7 @@ CACHE_SECONDS = float(os.getenv("CAPABILITY_CACHE_SECONDS", "30"))
 HTTP_TIMEOUT_SECONDS = 20
 MODEL_FIELDS = (
     "id,provider_id,model_id,name,enabled,available,supports_tools,supports_json_schema,supports_vision,"
-    "context_length,"
+    "context_length,reasoning_efforts,reasoning_auto,"
     "max_data_class,routing,price_in,price_out,discovered_at,created_at,created_by,updated_at,updated_by"
 )
 # Default for a new model: OpenAI already reads the core agents' sensitive data; OpenRouter is capped
@@ -68,6 +69,8 @@ class Model:
     routing: dict = field(default_factory=dict)
     price_in: float | None = None
     price_out: float | None = None
+    efforts: tuple[str, ...] = ()  # reasoning effort levels it accepts (providers/effort.py); () takes none
+    effort_auto: bool = False  # users may leave the effort to the provider
 
     @property
     def ref(self) -> str:
@@ -90,6 +93,12 @@ def _now() -> str:
 
 def _number(value):
     return None if value is None else float(value)
+
+
+def _efforts(value) -> tuple[str, ...]:
+    """The stored levels in order; unknown ones (a level removed from the code) are ignored."""
+    stored = set(value or ())
+    return tuple(level for level in effort.LEVELS if level in stored)
 
 
 # --- Snapshot ------------------------------------------------------------------------------------------
@@ -118,6 +127,7 @@ def load_snapshot() -> Snapshot:
             supports_vision=bool(r.get("supports_vision")),
             context_length=r.get("context_length"), max_data_class=r.get("max_data_class") or "internal",
             routing=r.get("routing") or {}, price_in=_number(r.get("price_in")), price_out=_number(r.get("price_out")),
+            efforts=_efforts(r.get("reasoning_efforts")), effort_auto=bool(r.get("reasoning_auto")),
         )
         models[m.ref] = m
     return Snapshot(providers, models)
@@ -344,7 +354,7 @@ def add_model(provider: dict, model_id: str, name: str, price_in, price_out, sup
 
 def update_model(model: dict, changes: dict, by: str) -> dict | None:
     allowed = {"enabled", "max_data_class", "routing", "price_in", "price_out", "supports_tools",
-               "supports_json_schema", "supports_vision", "name"}
+               "supports_json_schema", "supports_vision", "name", "reasoning_efforts", "reasoning_auto"}
     unknown = set(changes) - allowed
     if unknown:
         raise ValueError(f"No se puede cambiar: {', '.join(sorted(unknown))}")
@@ -353,6 +363,8 @@ def update_model(model: dict, changes: dict, by: str) -> dict | None:
         raise ValueError(f"Clase de datos desconocida: {update['max_data_class']}")
     if "routing" in update:
         update["routing"] = validate_routing(update["routing"])
+    if "reasoning_efforts" in update:
+        update["reasoning_efforts"] = effort.validate_levels(update["reasoning_efforts"])
     update.update({"updated_at": _now(), "updated_by": by})
     rows = _db().table("llm_models").update(update).eq("id", model["id"]).execute().data
     invalidate()

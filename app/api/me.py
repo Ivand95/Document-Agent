@@ -79,7 +79,9 @@ def _agent_or_403(access: Access, agent: str) -> None:
 def my_models(access: Access = Depends(get_access)):
     """Per agent the user may use (documents, reports; the assistant uses both): their own choice, the model
     they get now for internal data and why (source: user | department | role | env), the environment
-    default, and the models they may pick (with the most restricted data each may read). A conversation
+    default, and the models they may pick (with the most restricted data each may read, and the reasoning
+    efforts a conversation may pick on each: `efforts`, lowest first, "auto" last when allowed; the effort
+    itself is chosen per conversation, see the chat API). A conversation
     whose data a model may not read moves on to the next candidate for that answer."""
     return {"agents": agent_models.my_models(access, _my_agents(access)), "order": list(agent_models.SOURCES)}
 

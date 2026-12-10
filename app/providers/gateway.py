@@ -9,7 +9,9 @@ A call runs only if:
   5. the model supports what the call needs (tools, JSON schema);
   6. for OpenRouter, the user's spend this month is under the budget their permission sets
      (constraints.llm_budget_usd_month; no budget set = no cap yet).
-The OpenRouter routing preferences of the model are sent with every request. A failed call is retried
+The OpenRouter routing preferences of the model are sent with every request. An agent's call (no
+capability_key) also carries the reasoning effort for the conversation's choice (providers/effort.py); an
+admin-built capability's call never does. A failed call is retried
 once. Usage is recorded for every attempt. The audio agent and the retrieval helpers (query rewrite,
 rerank) don't come through here: they call core.llm, which only accepts OpenAI models.
 
@@ -24,7 +26,7 @@ from dataclasses import dataclass
 
 from capabilities.catalog import data_class_rank
 from core import llm
-from providers import registry, usage
+from providers import effort, registry, usage
 from providers.registry import Model
 from rbac.model import Access
 
@@ -62,6 +64,7 @@ class ChatResult:
     tokens_in: int
     tokens_out: int
     cost_usd: float | None
+    effort: str | None = None  # the reasoning effort sent (None: none was sent)
 
 
 @dataclass(frozen=True)
@@ -158,6 +161,9 @@ async def chat(access: Access, model_ref: str, messages: list, data_class: str, 
         kwargs["max_tokens"] = max_tokens
     if model.provider == llm.OPENROUTER:
         kwargs["extra_body"] = {"provider": registry.validate_routing(model.routing)}
+    level = None if capability_key else effort.effective(model.efforts, model.effort_auto, effort.current())
+    for key, value in effort.request_kwargs(model.provider, level).items():
+        kwargs[key] = {**kwargs.get(key, {}), **value} if key == "extra_body" else value
 
     last_error = None
     with llm.usage_context(user_id=access.user_id, agent_key=agent_key, capability_key=capability_key):
@@ -183,4 +189,4 @@ async def chat(access: Access, model_ref: str, messages: list, data_class: str, 
     if not isinstance(cost, (int, float)):
         cost = usage.price_cost(model.ref, tokens_in, tokens_out)
     return ChatResult(model=model.ref, content=message.content, tool_calls=list(message.tool_calls or []),
-                      tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost)
+                      tokens_in=tokens_in, tokens_out=tokens_out, cost_usd=cost, effort=level)

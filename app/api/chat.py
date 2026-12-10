@@ -21,6 +21,7 @@ from conversations import requirements
 from capabilities import gateway
 from core import llm
 from core.security import MAX_MESSAGE_CHARS, decode_token, origin_allowed
+from providers import effort
 from models.chat_request import ChatRequest
 from rbac import service as rbac
 from rbac.model import Access
@@ -146,7 +147,7 @@ async def chat_endpoint(
                                "disabled_mcps": sorted({k for k in request.disabled_mcps if isinstance(k, str)}),
                                **attachment_config(access, attachments)}}
 
-    with llm.usage_context(user_id=access.user_id, agent_key="documents"):
+    with llm.usage_context(user_id=access.user_id, agent_key="documents"), effort.effort_context(request.effort):
         result = await get_app_graph().ainvoke(inputs, config=config)
 
     return {"response": result["answer"], "department_context_used": department}
@@ -270,7 +271,13 @@ def report_answer(report: dict) -> dict:
 
 def ready_frame(live, history: list, warnings: list) -> dict:
     return {"type": "ready", "conversation_id": live.id, "history": history, "warnings": warnings,
-            "attachments": live.attachments}
+            "attachments": live.attachments, "effort": live.effort}
+
+
+def effort_choice(frame: dict, current: str | None) -> str | None:
+    """The conversation's effort after this frame: its "effort" when it has one (null clears the choice),
+    else the current one. Raises ValueError."""
+    return effort.validate_choice(frame["effort"]) if "effort" in frame else current
 
 
 def used_by_answer(agent_id: str, result: dict, live) -> dict:
@@ -327,6 +334,10 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     The token is checked again before every message (expiry, revocation, permissions).
     A client renews it without reconnecting by sending another {"type": "auth", "token": "<new token>"}.
     MCP servers can be switched off for this conversation with {"type": "mcp_toggle"} (see mcp_frame).
+    Reasoning effort, per conversation (providers/effort.py): {"type": "effort", "effort": "<level>" | "auto"
+    | null} sets it (answer {"type": "effort", "effort"}), and so does an "effort" field in a message frame.
+    null (the default) is the lowest level each model allows; GET /me/models lists each model's levels.
+    The ready frame carries the conversation's choice ("effort"), kept with it.
     Every chat but audio: a message frame may name files uploaded to POST /chat/attachments,
     {"message": "...", "attachments": ["<id>"]}; they stay in the conversation (kept with it until it is
     deleted), and every answer lists them ("attachments").
@@ -419,6 +430,15 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
             if live.socket is not websocket:
                 return  # the conversation moved to another socket (it was told so and closed)
 
+            if frame.get("type") == "effort":
+                try:
+                    live.effort = effort_choice(frame, live.effort)
+                except ValueError as e:
+                    await send_error(websocket, str(e))
+                    continue
+                await websocket.send_text(json.dumps({"type": "effort", "effort": live.effort}))
+                continue
+
             if frame.get("type") in ("mcps", "mcp_toggle"):
                 try:
                     access = await socket_access(claims)
@@ -437,6 +457,11 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 continue
             if len(user_message) > MAX_MESSAGE_CHARS:
                 await send_error(websocket, f"El mensaje es demasiado largo (máximo {MAX_MESSAGE_CHARS} caracteres).")
+                continue
+            try:
+                chosen_effort = effort_choice(frame, live.effort)
+            except ValueError as e:
+                await send_error(websocket, str(e))
                 continue
 
             # Permissions are checked again for every question (cached for RBAC_CACHE_SECONDS), so a
@@ -465,6 +490,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 continue
 
             async with live.lock:
+                live.effort = chosen_effort
                 attachments = []
                 if not audio:
                     try:
@@ -518,7 +544,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                                            **attachment_config(access, attachments), **run}}
 
                 try:
-                    with llm.usage_context(user_id=access.user_id, agent_key=agent_id):
+                    with llm.usage_context(user_id=access.user_id, agent_key=agent_id), \
+                            effort.effort_context(live.effort):
                         result = await graph.ainvoke(inputs, config=config)
                 except Exception:
                     log.exception("[%s] agent failed", cid)
