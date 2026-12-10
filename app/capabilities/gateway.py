@@ -185,6 +185,22 @@ def authorize(access: Access, capability_key: str, operation: str, snap=None, re
     return Authorized(capability, op, decision.constraints)
 
 
+def _native_ready(capability: Capability) -> bool:
+    if capability.kind != "tool":
+        return True
+    tool = native.get(capability.key)
+    return tool is None or tool.ready is None or bool(tool.ready(capability))
+
+
+def _native_check(access: Access, capability: Capability) -> None:
+    """A native tool that says it isn't set up yet (NativeTool.ready) can't run."""
+    if not _native_ready(capability):
+        raise CapabilityError("not_available", f"{capability.key}: not set up")
+
+
+register_check("tool", _native_check)
+
+
 def validate_args(op: Operation, args) -> dict:
     """Check 7."""
     if not isinstance(args, dict):
@@ -216,15 +232,25 @@ def _model_schema(schema: dict) -> dict:
     return schema
 
 
-def tools_for(access: Access, reader: str | None = None, session_off=frozenset()) -> list[ToolSpec]:
+def _accepts_input(capability: Capability, input_data_class: str | None) -> bool:
+    if input_data_class is None or capability.kind != "tool":
+        return True
+    tool = native.get(capability.key)
+    return tool is None or tool.accepts_input is None or bool(tool.accepts_input(capability, input_data_class))
+
+
+def tools_for(access: Access, reader: str | None = None, session_off=frozenset(),
+              input_data_class: str | None = None) -> list[ToolSpec]:
     """Every operation this user may call now, for the model's tool list. With `reader` (the model that
     will read the outputs, "provider:model"), only tools whose data that model may read. MCP servers in
-    `session_off` (switched off in this chat) are left out."""
+    `session_off` (switched off in this chat) are left out. With `input_data_class` (the most restricted data
+    the model may put in arguments), native tools that would refuse such arguments are left out."""
     snap = registry.snapshot()
     specs, taken = [], set()
     for key in sorted(snap.capabilities):
         capability = snap.capabilities[key]
-        if capability.kind not in EXECUTORS or switched_off(capability, session_off):
+        if capability.kind not in EXECUTORS or switched_off(capability, session_off) \
+                or not _accepts_input(capability, input_data_class):
             continue
         for op in capability.operations:
             try:
@@ -251,9 +277,11 @@ def session_toggles(access: Access, session_off=frozenset()) -> list[dict]:
 
 
 def allowed_capabilities(access: Access) -> list[str]:
-    """Keys of the enabled capabilities this user may use (whatever their operations)."""
+    """Keys of the enabled capabilities this user may use (whatever their operations), leaving out native
+    tools that aren't set up yet."""
     snap = registry.snapshot()
-    return [k for k, c in sorted(snap.capabilities.items()) if c.enabled and access.can("use", "capability", k)]
+    return [k for k, c in sorted(snap.capabilities.items())
+            if c.enabled and access.can("use", "capability", k) and _native_ready(c)]
 
 
 # --- Running ----------------------------------------------------------------------------------------------

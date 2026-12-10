@@ -19,7 +19,7 @@ def tools_for_agent(access: Access, claims: dict, *, reader: str | None = None, 
     input_data_class: the most restricted data the agent may put in tool arguments (unknown = sensitive)."""
     session_off = frozenset(session_off)
     tools = []
-    for spec in gateway.tools_for(access, reader, session_off):
+    for spec in gateway.tools_for(access, reader, session_off, input_data_class):
 
         async def run(_spec=spec, **arguments) -> str:
             try:

@@ -1,4 +1,4 @@
 """Native tools shipped with the app: each module here calls capabilities.native.register(...).
 
-None yet. The first ones arrive with the SQL integrations (WP9, WP10) and the report generator (WP11).
+meta_ads and gohighlevel (read-only reporting) and web_search (Tavily; on for every employee).
 """

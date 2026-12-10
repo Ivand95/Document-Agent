@@ -466,7 +466,7 @@ class AdminApiTest(RegistryCase):
         self.assertEqual(self.rbac.audit[-1][:2], ("capability.create", "capability"))
         self.assertEqual(self.create().status_code, 409)
         listed = {c["key"]: c for c in self.client.get("/admin/capabilities", headers=self.admin).json()["capabilities"]}
-        self.assertEqual(set(listed) - {"meta_ads", "gohighlevel"}, {"ads", "demo_tool"})  # shipped with the app
+        self.assertEqual(set(listed) - {"meta_ads", "gohighlevel", "web_search"}, {"ads", "demo_tool"})  # shipped with the app
         self.assertEqual(listed["demo_tool"]["operations_total"], 6)
 
     def test_bad_input(self):

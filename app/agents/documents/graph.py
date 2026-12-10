@@ -1,4 +1,4 @@
-"""The documents agent: guard → rewrite → retrieve → generate.
+"""The documents agent: guard → rewrite + web → retrieve → generate.
 
 Answers from the chunks of the document categories the user may search (RBAC) and the conversation's
 attachments. When the API passes the user's `access` in config["configurable"], the answer is written by the
@@ -6,6 +6,9 @@ user's documents model through the model gateway (providers/agent_models.py: the
 defaults, DOCUMENTS_AGENT_MODEL), checked against the data class of everything it is sent (chunks,
 attachments, the conversation so far). Internal callers (CLI, evals) pass no access and use CHAT_MODEL
 through core.llm as before.
+
+The web step (agents/common/web.py) runs next to the rewrite: for users given the `web_search` tool, it adds
+public web results for questions the internal documents don't cover. Internal callers never search the web.
 """
 import asyncio
 import json
@@ -23,7 +26,7 @@ from langgraph.graph import StateGraph, END
 
 from attachments import context as attachment_context
 from core import llm, prompt_safety
-from agents.common import data_classes, prompts, rag
+from agents.common import data_classes, prompts, rag, web
 from providers import agent_models
 from providers.gateway import ModelError
 from core.config import (
@@ -92,13 +95,22 @@ ATTACHMENT_ANSWER_SCHEMA = {
 
 
 
-def system_prompt(instructions: str, attachments: bool = False) -> str:
-    """Instructions (editable) → format rules → attachment rules → safety base (fixed, last)."""
-    return instructions + FORMAT_RULES + (ATTACHMENT_RULES if attachments else "") + prompt_safety.UNTRUSTED_RULE
+def system_prompt(instructions: str, attachments: bool = False, web_results: bool = False) -> str:
+    """Instructions (editable) → format rules → attachment and web rules → safety base (fixed, last)."""
+    return (instructions + FORMAT_RULES + (ATTACHMENT_RULES if attachments else "") + (web.RULES if web_results else "")
+            + prompt_safety.UNTRUSTED_RULE)
+
+
+def answer_schema(attachments: bool = False, web_results: bool = False) -> dict:
+    schema = ATTACHMENT_ANSWER_SCHEMA if attachments else ANSWER_SCHEMA
+    if not web_results:
+        return schema
+    return {**schema, "properties": {**schema["properties"], "used_web": {"type": "array", "items": {"type": "integer"}}},
+            "required": [*schema["required"], "used_web"]}
 
 
 SYSTEM_PROMPT = system_prompt(INSTRUCTIONS)
-prompts.register("documents", INSTRUCTIONS, lambda text: system_prompt(text, attachments=True))
+prompts.register("documents", INSTRUCTIONS, lambda text: system_prompt(text, attachments=True, web_results=True))
 
 FALLBACK_ERROR = "Lo siento, tuve un problema al generar la respuesta. Por favor intenta de nuevo."
 NO_MODEL = ("No tienes un modelo disponible para responder con estos datos. Pide a un administrador que te "
@@ -122,6 +134,8 @@ class AgentState(TypedDict):
     blocked: bool
     # The most restricted data class the conversation's answers have carried so far (gateway answers only)
     history_data_class: NotRequired[str]
+    # This turn's web results (agents/common/web.py): [{title, url, snippet, published_date}]
+    web_results: NotRequired[List[dict]]
 
 
 # --- Retrieval ---
@@ -268,6 +282,7 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
     sources = format_sources(docs) or "<fuentes>\n(No se encontraron fragmentos relevantes.)\n</fuentes>"
     history = rag.to_openai_messages(rag.trim_history(state["messages"]))
     attachments = conversation_attachments(config)
+    web_results = state.get("web_results") or []  # public data: they don't change the data class
 
     choice, data_class = None, None
     if access is not None:
@@ -280,7 +295,8 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
             return _plain_answer(NO_MODEL)
 
     # The retrieved text (and the attachments) travel as data in their own messages, right before the question
-    messages = [{"role": "system", "content": system_prompt(prompts.for_run(AGENT_KEY, config), bool(attachments))}]
+    messages = [{"role": "system", "content": system_prompt(prompts.for_run(AGENT_KEY, config), bool(attachments),
+                                                            bool(web_results))}]
     messages += history[:-1]
     messages.append({"role": "user", "content": sources})
     shown = []
@@ -289,9 +305,11 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
         images = choice is None or agent_models.supports_vision(choice.model)
         parts, shown = await asyncio.to_thread(attachment_context.build, attachments, query, images)
         messages.append({"role": "user", "content": parts})
+    if web_results:
+        messages.append({"role": "user", "content": web.format_results(web_results)})
     messages.append(history[-1])
 
-    schema = ATTACHMENT_ANSWER_SCHEMA if attachments else ANSWER_SCHEMA
+    schema = answer_schema(bool(attachments), bool(web_results))
     try:
         if choice is None:
             data = await llm.chat_json(messages, "document_answer", schema)
@@ -309,6 +327,7 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
         log.exception("Answer generation failed")
         return _plain_answer(FALLBACK_ERROR)
 
+    web_sources = web.references(web_results, data.get("used_web"))
     text = data["answer"]
     if choice is not None and choice.preferred:
         text += "\n\n_" + PREFERENCE_SKIPPED.format(model=choice.model, preferred=choice.preferred) + "_"
@@ -318,6 +337,7 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
         **build_references(docs, data.get("used_sources") or []),
     }
     answer["attachments"] = attachment_references(shown, data.get("used_attachments"))
+    answer["web_sources"] = web_sources
     update = {"answer": answer, "messages": [rag.answer_message(text)]}
     if choice is not None:
         answer["model"] = choice.model
@@ -330,12 +350,13 @@ workflow = StateGraph(AgentState)
 
 workflow.add_node("guard", guard_question)
 workflow.add_node("rewrite", rewrite_query)
+workflow.add_node("web", web.search_node)
 workflow.add_node("retrieve", retrieve_documents)
 workflow.add_node("generate", generate_answer)
 
 workflow.set_entry_point("guard")
-workflow.add_conditional_edges("guard", lambda s: END if s.get("blocked") else "rewrite")
-workflow.add_edge("rewrite", "retrieve")
+workflow.add_conditional_edges("guard", lambda s: END if s.get("blocked") else ["rewrite", "web"])
+workflow.add_edge(["rewrite", "web"], "retrieve")
 workflow.add_edge("retrieve", "generate")
 workflow.add_edge("generate", END)
 

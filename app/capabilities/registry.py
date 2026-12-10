@@ -135,7 +135,9 @@ def invalidate():
 
 
 # Permissions on capabilities can only name capabilities that exist
-rbac_catalog.register_source("capability", lambda: {k: c.name for k, c in snapshot().capabilities.items()})
+# Native tools shipped in the code count as known before the first sync adds them (a migration may grant them)
+rbac_catalog.register_source("capability", lambda: {**{k: t.name for k, t in native.native_tools().items()},
+                                                    **{k: c.name for k, c in snapshot().capabilities.items()}})
 
 
 # --- Reading for the admin API ------------------------------------------------------------------------
@@ -397,7 +399,8 @@ def rotate_secrets() -> int:
 def sync_native_tools(by: str = "system") -> dict:
     """Copies the native tools found in code into the registry.
 
-    New tools and new operations are added disabled. For existing ones, the code decides the operations'
+    New tools and new operations are added disabled (a tool with `enabled_on_add`: enabled, with its
+    operations, but only when the tool itself is new). For existing ones, the code decides the operations'
     description, argument schema and read-only flag, and operations no longer in the code are removed;
     whether the tool and each operation are enabled, the limits, the data class and the config stay as
     the admin left them. Tools in the registry that are no longer in the code are reported (they can't
@@ -416,12 +419,14 @@ def sync_native_tools(by: str = "system") -> dict:
                           taken[0]["kind"])
                 continue
             row = db.table("capabilities").insert({
-                "key": key, "kind": "tool", "name": tool.name, "description": tool.description, "enabled": False,
+                "key": key, "kind": "tool", "name": tool.name, "description": tool.description, "enabled": tool.enabled_on_add,
                 "risk": tool.risk, "data_class": tool.data_class, "config": tool.default_config,
                 "version": tool.version, "created_by": by,
             }).execute().data[0]
             report["added"].append(key)
+            enable_operations = tool.enabled_on_add
         else:
+            enable_operations = False
             db.table("capabilities").update({"version": tool.version}).eq("id", row["id"]).execute()
             report["updated"].append(key)
         current = {o["operation"] for o in db.table("capability_operations").select("operation")
@@ -434,7 +439,8 @@ def sync_native_tools(by: str = "system") -> dict:
                     "operation", op.name).execute()
             else:
                 db.table("capability_operations").insert(
-                    {"capability_id": row["id"], "operation": op.name, "enabled": False, "updated_by": by, **values}
+                    {"capability_id": row["id"], "operation": op.name, "enabled": enable_operations, "updated_by": by,
+                     **values}
                 ).execute()
         for gone in current - {o.name for o in tool.operations}:
             db.table("capability_operations").delete().eq("capability_id", row["id"]).eq("operation", gone).execute()

@@ -6,7 +6,8 @@ from two places:
 - installed packages that declare an entry point in the group `coop_agent.tools` pointing at a
   NativeTool (or a function returning a list of them), so a developer can add tools without touching
   the core.
-At start-up the registry copies them into the `capabilities` table (new ones disabled). The code stays
+At start-up the registry copies them into the `capabilities` table (new ones disabled, unless the tool
+sets `enabled_on_add`). The code stays
 the source of truth for their operations, argument schemas and read-only flags.
 """
 import importlib
@@ -66,6 +67,16 @@ class NativeTool:
     default_config: dict = field(default_factory=dict)
     check: Callable[[dict, dict | None], str] | None = None  # (config, secret) -> detail; raises if broken
     version: int = 1
+    # True: the first sync adds the tool and its operations enabled instead of disabled (a tool meant for
+    # everyone, e.g. web_search). Only the first time: after that, the admin's switches stay as they are.
+    enabled_on_add: bool = False
+    # (capability) -> False while the tool isn't set up (e.g. no API key yet): the gateway then leaves it out
+    # of tool lists and refuses its calls as not_available, so no model is offered a tool that can't run
+    ready: Callable[[Any], bool] | None = None
+    # (capability, input data class) -> False when the tool refuses arguments written from data of that class
+    # (web_search: nothing above `public` leaves the company): the gateway then leaves it out of the tool
+    # list of a run that carries such data. The handler still checks every call.
+    accepts_input: Callable[[Any, str], bool] | None = None
 
     def operation(self, name: str) -> NativeOperation | None:
         return next((o for o in self.operations if o.name == name), None)

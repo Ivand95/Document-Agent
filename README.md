@@ -236,6 +236,30 @@ connection (it signs in with OAuth only). Its `execute_operation` can run writes
 (`integrations/ghl/mcp_guard.py`) lets it run only operations whose id is a read (get, list, search...) with
 no write verb, and refuses every other tool.
 
+### Web search (Tavily)
+
+Web search comes as the native tool `web_search` (`capabilities/tools/web_search.py`), on for every employee:
+the first start-up sync adds it **enabled** (with its operation `search`), and migration 0022 grants `use`
+on it to the role `employee`. It stays hidden until a key is set: at `/admin/capabilities`, add a connection
+to `web_search` (`auth_type` `token`, secret `{"token": "tvly-..."}`) and check it from the panel, or set
+`TAVILY_API_KEY`. To turn it off: disable the capability, or add a deny rule for a role or user.
+
+- **Documents chat** (documents agent and the assistant's documents path, `agents/common/web.py`): next to
+  the query rewrite, a light model decides from the user's last question alone whether it needs public
+  information from the web (news, regulations, published rates, other institutions, or an explicit "search
+  the web") and writes the query. Results go to the answer model as untrusted data after the document chunks;
+  internal documents prevail. The answer's `web_sources` lists the pages it used (URLs from the tool's output,
+  never written by the model), as `[{title, url}]`, for the chat to show as links under the answer (the chat
+  shows links in the model's text as plain text). The chat UI doesn't show them yet.
+- **Report agent:** one more tool in its list.
+- **What may leave the company:** a query is refused when it is written from data above the tool's config
+  `max_input_data_class` (default `public`). In the documents chat the step is skipped once the conversation
+  has carried internal documents (`history_data_class`) or has attachments; report runs start at `internal`,
+  so the report agent is offered the tool only after an admin raises that limit.
+- Config: `search_depth` (`basic`/`advanced`), `max_results` (1–8, default 5), `include_domains`,
+  `exclude_domains`. Every call is audited like any capability call (the query, never the results); the
+  results' data class is `public`.
+
 ### SQL databases (MSSQL and PostgreSQL, read-only)
 
 Each database is a capability of kind `sql` (`POST /admin/capabilities`, migration 0020), with config

@@ -1,6 +1,6 @@
 """The assistant: the documents and report agents in one conversation (/ws/chat/assistant).
 
-guard → route ─ documents → retrieve → generate ─────────────────────────────┐
+guard → route ─ documents → retrieve + web → generate ───────────────────────┐
                ├ reports   → prepare → act → verify → render → answer ───────┼→ finish
                └ chat, clarify (or refused) ─────────────────────────────────┘
 
@@ -14,6 +14,7 @@ guard → route ─ documents → retrieve → generate ────────
 - The paths are the two agents' own nodes (agents/documents/graph.py, agents/reports/graph.py): each one
   answers with the user's model for that agent (providers/agent_models.py), checked against the data class
   of the whole conversation (history_data_class: the most restricted data any answer carried so far).
+- The documents path also gets the web step (agents/common/web.py), next to the retrieval.
 - Attachments work on both paths. The reports rate limit counts report turns only (config "report_quota").
 - finish: the answer for the API (state "result"): mode documents | reports | chat, the content and what it
   used (models, capabilities, data class) for the conversation's reconnect checks.
@@ -35,7 +36,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 from typing_extensions import TypedDict
 
-from agents.common import data_classes, prompts
+from agents.common import data_classes, prompts, web
 from agents.documents import graph as documents
 from agents.reports import graph as reports
 from attachments import context as attachment_context
@@ -133,6 +134,7 @@ class AssistantState(TypedDict, total=False):
     allowed_categories: List[str]
     search_query: str
     context: List[Document]
+    web_results: List[dict]
     answer: dict
     # Reports path
     plan: dict
@@ -166,7 +168,7 @@ def _reply(text: str, model: str | None = None) -> dict:
 
 async def guard(state: AssistantState, config: RunnableConfig = None):
     reset = {"blocked": False, "done": False, "mode": "", "reply": "", "route_model": "", "result": {},
-             "search_query": "", "context": [], "answer": {}, "plan": {}, "model": "", "skill": "",
+             "search_query": "", "context": [], "web_results": [], "answer": {}, "plan": {}, "model": "", "skill": "",
              "data_class": "", "result_ids": [], "draft": {}, "problems": [], "file": None, "notes": [],
              "report": {}}
     reason = await prompt_safety.check_question(state["messages"][-1].content)
@@ -209,7 +211,7 @@ async def route(state: AssistantState, config: RunnableConfig = None):
         sections.append(DOCUMENTS_PATH)
         intents.append("documents")
     if "reports" in paths:
-        specs = gateway.tools_for(access, model, session_off)
+        specs = gateway.tools_for(access, model, session_off, data_class)
         available = skills.available(access, model, session_off)
         sections.append(REPORTS_PATH.format(sources=reports.sources_section(specs, available, attachments)))
         intents.append("report")
@@ -280,7 +282,7 @@ def finish(state: AssistantState, config: RunnableConfig = None):
 def _after_route(state: AssistantState) -> str:
     if state.get("done"):
         return "finish"
-    return "retrieve" if state.get("mode") == "documents" else "prepare"
+    return ["retrieve", "web"] if state.get("mode") == "documents" else "prepare"
 
 
 def _after(next_node: str):
@@ -291,6 +293,7 @@ workflow = StateGraph(AssistantState)
 workflow.add_node("guard", guard)
 workflow.add_node("route", route)
 workflow.add_node("retrieve", documents.retrieve_documents)
+workflow.add_node("web", web.search_node)
 workflow.add_node("generate", documents.generate_answer)
 workflow.add_node("prepare", reports.prepare)
 workflow.add_node("act", reports.act)
@@ -301,7 +304,7 @@ workflow.add_node("finish", finish)
 workflow.set_entry_point("guard")
 workflow.add_conditional_edges("guard", _after("route"))
 workflow.add_conditional_edges("route", _after_route)
-workflow.add_edge("retrieve", "generate")
+workflow.add_edge(["retrieve", "web"], "generate")
 workflow.add_edge("generate", "finish")
 workflow.add_edge("prepare", "act")
 workflow.add_conditional_edges("act", _after("verify"))

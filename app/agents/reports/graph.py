@@ -482,7 +482,7 @@ async def plan(state: ReportState, config: RunnableConfig = None):
         return _finish(NO_MODEL)
     model = choice.model
     await _progress(config, "plan", "Entendiendo la petición…")
-    specs = gateway.tools_for(access, model, session_off)
+    specs = gateway.tools_for(access, model, session_off, history_class)
     available = skills.available(access, model, session_off)
     prompt = PLAN_PROMPT.format(today=periods.today().isoformat(), sources=sources_section(specs, available, attachments),
                                 plan_fields=plan_fields())
@@ -577,7 +577,7 @@ async def act(state: ReportState, config: RunnableConfig = None):
     access, claims, session_off = conf["access"], conf.get("claims") or {}, _session_off(config)
     max_calls = int(conf.get("max_tool_calls") or 12)
     model, data_class = state["model"], state["data_class"]
-    specs = {s.name: s for s in gateway.tools_for(access, model, session_off)}
+    specs = {s.name: s for s in gateway.tools_for(access, model, session_off, data_class)}
     tools = [s.as_openai_tool() for s in specs.values()]
     if state.get("skill"):
         tools += [t for t in skills.tool_specs() if t["function"]["name"] == skills.READ_SKILL_FILE]
