@@ -626,6 +626,47 @@ class AdminApiTest(RegistryCase):
         r = self.client.get("/admin/rbac/catalog", headers=self.admin)
         self.assertIn({"id": "demo_tool", "label": "Demo"}, r.json()["resources"]["capability"])
 
+    def test_native_tools_say_whether_they_are_set_up(self):
+        import dataclasses
+
+        cid = self.cap["id"]
+
+        def listed():
+            caps = self.client.get("/admin/capabilities", headers=self.admin).json()["capabilities"]
+            return next(c for c in caps if c["id"] == cid)
+
+        # No readiness check: ready
+        self.assertEqual((listed()["ready"], listed()["not_set_up"], listed()["in_code"]), (True, False, True))
+        seen = []
+
+        def ready(capability):
+            seen.append(capability.key)
+            return False
+
+        real_get = native.get
+
+        def only_demo(tool):
+            return lambda key: tool if key == DEMO.key else real_get(key)
+
+        with mock.patch.object(native, "get", side_effect=only_demo(dataclasses.replace(DEMO, ready=ready))):
+            self.assertEqual((listed()["ready"], listed()["not_set_up"]), (False, True))
+            detail = self.client.get(f"/admin/capabilities/{cid}", headers=self.admin).json()
+            self.assertEqual((detail["ready"], detail["not_set_up"]), (False, True))
+        self.assertEqual(set(seen), {"demo_tool"})
+        # A failing check counts as not set up; other kinds carry no readiness
+        broken = dataclasses.replace(DEMO, ready=lambda c: 1 / 0)
+        with mock.patch.object(native, "get", side_effect=only_demo(broken)):
+            self.assertFalse(listed()["ready"])
+        mcp = self.create().json()
+        self.assertNotIn("ready", self.client.get(f"/admin/capabilities/{mcp['id']}", headers=self.admin).json())
+
+    def test_me_permissions_says_whether_self_approval_is_on(self):
+        for env, super_admin, expected in (("true", True, True), ("true", False, False), ("false", True, False)):
+            headers = self.rbac.headers("Marketing", roles=["super_admin"] if super_admin else [])
+            with mock.patch.dict(os.environ, {"ALLOW_SUPER_ADMIN_SELF_APPROVAL": env}):
+                r = self.client.get("/me/permissions", headers=headers)
+            self.assertEqual(r.json()["self_approval"], expected, (env, super_admin))
+
     def test_me_permissions_lists_usable_capabilities(self):
         self.enable("echo")
         r = self.client.get("/me/permissions", headers=self.rbac.headers("Marketing", roles=["super_admin"]))

@@ -5,7 +5,9 @@ Everything needs `admin` on the `capabilities` admin area. On top of that:
   which LLM models may read the output, WP4b);
 - only a super_admin marks an operation read-only on a capability whose risk is `write` or `financial`;
 - only a super_admin changes or removes an MCP's read-only guard (config.guard); adding one where there
-  was none only tightens and is open to any capabilities admin. A guard must be registered (GET /guards);
+  was none only tightens and is open to any capabilities admin. A guard must be registered (GET /guards).
+  When the guard changes, the tools already discovered are reclassified with it (the PATCH answer's
+  `reclassified`: marked, unmarked, needs_review; see mcp_runtime.reclassify);
 - native tools come from code: they can't be created or deleted here, and their operations' schema,
   description and read-only flag can't be edited (only enabled and limits);
 - MCP and CLI capabilities are created here; skills, prompt tools and code tools have their own flows
@@ -17,7 +19,8 @@ Everything needs `admin` on the `capabilities` admin area. On top of that:
 - SQL databases (WP9, capabilities/sql/service.py): created with their built-in operations (disabled);
   POST /{id}/discover imports the allowed schemas' stored procedures (disabled, not read-only) and only a
   super_admin marks a procedure read-only; saved queries (`query.<name>`) are added by hand with their
-  SELECT, checked by the SQL guard, and are read-only by construction.
+  SELECT, checked by the SQL guard, and are read-only by construction. POST .../operations/{op}/test runs a
+  saved query or routine with sample arguments before enabling it.
 Who may *use* a capability is set in the permission matrix (/admin/rbac, resource_type "capability").
 """
 import asyncio
@@ -25,6 +28,7 @@ import logging
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 from postgrest.exceptions import APIError
 
 from api.deps import get_access, require
@@ -108,13 +112,39 @@ def check_guard(actor: Access, config: dict | None, current: dict | None = None)
                                                     "solo lectura.")
 
 
+def native_ready(capability: dict, snap=None) -> bool:
+    """Whether a native tool is set up (NativeTool.ready, e.g. web_search has its API key). The gateway
+    hides a tool that isn't, so the UI shows it as «Sin configurar». A tool with no readiness check, or one
+    no longer in the code, counts as ready (in_code says the latter)."""
+    tool = native.get(capability["key"])
+    if tool is None or tool.ready is None:
+        return True
+    loaded = (snap or registry.snapshot()).get(capability["key"])
+    if loaded is None:  # not in the snapshot yet (just synced): ask with the row itself
+        loaded = registry.Capability(id=capability["id"], key=capability["key"], kind=capability["kind"],
+                                     name=capability.get("name") or capability["key"],
+                                     config=capability.get("config") or {})
+    try:
+        return bool(tool.ready(loaded))
+    except Exception:
+        log.exception("Readiness check of native tool %s failed", capability["key"])
+        return False
+
+
+def add_native_status(capability: dict, snap=None) -> dict:
+    """kind "tool" only: in_code, ready and its negation not_set_up."""
+    if capability["kind"] == "tool":
+        capability["in_code"] = native.get(capability["key"]) is not None
+        capability["ready"] = native_ready(capability, snap)
+        capability["not_set_up"] = not capability["ready"]
+    return capability
+
+
 def with_details(capability: dict) -> dict:
     result = dict(capability)
     result["operations"] = registry.list_operations(capability["id"])
     result["connections"] = registry.list_connections(capability["id"])
-    if capability["kind"] == "tool":
-        result["in_code"] = native.get(capability["key"]) is not None
-    return result
+    return add_native_status(result)
 
 
 # --- Catalog and sync ---------------------------------------------------------------------------------------
@@ -160,6 +190,7 @@ def list_endpoint(kind: str | None = Query(None), _claims: dict = Depends(requir
         counts[cap.id] = (sum(1 for o in cap.operations if o.enabled), len(cap.operations))
     for cap in capabilities:
         cap["operations_enabled"], cap["operations_total"] = counts.get(cap["id"], (0, 0))
+        add_native_status(cap, snap)
     return {"capabilities": capabilities}
 
 
@@ -233,8 +264,20 @@ def update_endpoint(
         db_errors(e)
     if capability["kind"] == sql_service.KIND and "config" in changes:
         sql_service.ensure_builtins(updated, by(claims))  # their schema lists follow config.schemas
+    reclassified = None
+    old_guard = (capability.get("config") or {}).get("guard")
+    new_guard = (updated.get("config") or {}).get("guard")
+    if capability["kind"] == "mcp" and "config" in changes and old_guard != new_guard:
+        # The tools already discovered follow the new guard (see mcp_runtime.reclassify). Marking read-only
+        # on a write/financial capability is super_admin-only, as in PATCH .../operations
+        read_risk = capability["risk"] == "read" and updated.get("risk", "read") == "read"
+        reclassified = mcp_runtime.reclassify(updated, old_guard, new_guard, by(claims),
+                                              may_mark=read_risk or actor.is_super_admin)
     audit.record(claims, "capability.update", "capability", capability["key"],
-                 details={"changes": changes, "before": {k: capability.get(k) for k in changes}})
+                 details={"changes": changes, "before": {k: capability.get(k) for k in changes},
+                          **({"reclassified": reclassified} if reclassified else {})})
+    if reclassified is not None:
+        updated = {**updated, "reclassified": reclassified}
     return updated
 
 
@@ -364,6 +407,47 @@ def delete_operation_endpoint(
 
 
 # --- SQL operations (WP9) -----------------------------------------------------------------------------------
+
+
+class OperationTrial(BaseModel):
+    args: dict = Field(default_factory=dict)
+    max_rows: int = Field(sql_service.TEST_MAX_ROWS, ge=1, le=sql_service.TEST_MAX_ROWS)
+
+
+@router.post("/{capability_id}/operations/{operation}/test")
+async def test_operation_endpoint(
+    capability_id: uuid.UUID, operation: str, request: OperationTrial,
+    claims: dict = Depends(require_capabilities_admin), actor: Access = Depends(get_access),
+):
+    """SQL: runs a saved query (`query.<name>`) or a routine (`proc.` / `func.`) with sample arguments
+    before it is enabled, enabled or not, on at most 20 rows per result set (in the same rolled-back
+    transaction as a real call; masked columns stay masked). Answers {"ok", "output", "error": {code,
+    message}, "disabled", "duration_ms"}; `disabled` is true when a SQL Server procedure ended the safety
+    transaction, which disables it and removes its read-only mark. The test shows real data, so the admin
+    needs `use` on the capability too (a super_admin doesn't); a routine not yet marked read-only (it might
+    write) is tested only by a super_admin. Neither the arguments nor the output go to the audit log."""
+    capability = capability_or_404(capability_id)
+    if capability["kind"] != sql_service.KIND:
+        raise HTTPException(status_code=400, detail="Solo se prueban consultas y rutinas de una base de datos.")
+    if not actor.is_super_admin and not actor.can("use", "capability", capability["key"]):
+        raise HTTPException(status_code=403, detail="Necesitas permiso para usar esta base de datos para probarla.")
+    current = registry.get_operation(capability_id, operation)
+    if current is None:
+        raise HTTPException(status_code=404, detail="Operación no encontrada.")
+    routine = (current.get("sql") or {}).get("type") in sql_service.ROUTINES
+    if routine and not current.get("read_only") and not actor.is_super_admin:
+        raise HTTPException(status_code=403, detail="Solo un super administrador prueba una rutina que no está "
+                                                    "marcada como de solo lectura.")
+    try:
+        result = await sql_service.test_operation(actor, capability, operation, request.args, request.max_rows)
+    except sql_service.TrialRefused as e:
+        raise HTTPException(status_code=e.status, detail=e.message) from None
+    audit.record(claims, "operation.test", "capability", capability["key"],
+                 details={"operation": operation, "ok": result["ok"],
+                          **({"error": result["error"]["code"]} if result["error"] else {}),
+                          **({"disabled": True} if result["disabled"] else {})})
+    return result
+
 
 
 def add_saved_query(capability: dict, request: OperationCreate, claims: dict) -> dict:

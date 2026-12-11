@@ -400,7 +400,62 @@ class OAuthTest(MCPCase):
         self.assertNotIn("SHHH", json.dumps(self.rbac.audit))
 
 
+class ReclassifyTest(MCPCase):
+    """Changing the guard reclassifies the tools already discovered (mcp_runtime.reclassify)."""
+
+    def setUp(self):
+        super().setUp()
+        for name, reads in (("reads_list", {"list_campaigns"}), ("reads_boom", {"boom"})):
+            guards.register(name, lambda capability, op, args: None, classify=lambda tool, r=reads: tool in r)
+            self.addCleanup(guards.GUARDS.pop, name, None)
+            self.addCleanup(guards.CLASSIFIERS.pop, name, None)
+        self.discover()
+        self.client = TestClient(main.app)
+
+    def patch_guard(self, guard, headers=None):
+        config = {"url": "https://mcp.example.com/mcp", **({"guard": guard} if guard else {})}
+        return self.client.patch(f"/admin/capabilities/{self.cap['id']}", json={"config": config},
+                                 headers=headers or self.rbac.headers("Tecnología", roles=["super_admin"]))
+
+    def ops(self):
+        return {o["operation"]: o for o in registry.list_operations(self.cap["id"])}
+
+    def test_guard_change_marks_and_unmarks_tools(self):
+        # Adding a guard (open to any capabilities admin) marks the tools it classifies as reads, disabled
+        r = self.patch_guard("reads_list", self.rbac.headers("Tecnología"))
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()["reclassified"], {"marked": ["list_campaigns"], "unmarked": [], "needs_review": []})
+        ops = self.ops()
+        self.assertEqual((ops["list_campaigns"]["read_only"], ops["list_campaigns"]["enabled"]), (True, False))
+        self.assertFalse(ops["boom"]["read_only"])
+        registry.update_operation(self.cap["id"], "injected", {"read_only": True}, "t")  # marked by hand
+        # Another guard: the old one's reads lose the mark (and are disabled); the hand-marked one stays
+        r = self.patch_guard("reads_boom")
+        self.assertEqual(r.json()["reclassified"], {"marked": ["boom"], "unmarked": ["list_campaigns"],
+                                                     "needs_review": []})
+        ops = self.ops()
+        self.assertEqual((ops["list_campaigns"]["read_only"], ops["list_campaigns"]["enabled"]), (False, False))
+        self.assertTrue(ops["boom"]["read_only"])
+        self.assertTrue(ops["injected"]["read_only"])
+        self.assertIn("reclassified", self.rbac.audit[-1][4])
+        # The same guard again changes nothing
+        self.assertNotIn("reclassified", self.patch_guard("reads_boom").json())
+
+    def test_write_capability_reclassified_by_a_plain_admin_is_only_reported(self):
+        registry.update_capability(registry.get_capability(self.cap["id"]), {"risk": "write"}, "t")
+        r = self.patch_guard("reads_list", self.rbac.headers("Tecnología"))
+        self.assertEqual(r.json()["reclassified"]["needs_review"], ["list_campaigns"])
+        self.assertFalse(self.ops()["list_campaigns"]["read_only"])
+
+
 class ConfigTest(unittest.TestCase):
+    def test_ipv6_loopback_is_a_local_server(self):
+        for url in ("http://[::1]:8080/mcp", "http://127.0.0.1:8080/mcp", "http://[::ffff:127.0.0.1]:8080/mcp"):
+            self.assertEqual(configs.validate_config("mcp", {"url": url})["url"], url)
+        for bad in ("http://[fe80::1]/mcp", "https://169.254.169.254/mcp", "http://[::]/mcp", "http://[ff02::1]/mcp"):
+            with self.assertRaises(ValueError, msg=bad):
+                configs.validate_config("mcp", {"url": bad})
+
     def test_mcp_config(self):
         config = configs.validate_config("mcp", {"url": "https://mcp.example.com/mcp"})
         self.assertEqual((config["rate_per_minute"], "guard" in config), (60, False))

@@ -2,13 +2,14 @@
 import logging
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from agents.common import prompts as agent_prompts
 from api import chat
 from api.deps import get_access
 from capabilities import gateway
+from capabilities.code_tools import service as code_tools
 from capabilities.skills import runtime as skills
 from providers import agent_models
 from rbac.model import Access
@@ -29,8 +30,11 @@ def my_mcps(access: Access = Depends(get_access)):
 @router.get("/permissions")
 def my_permissions(access: Access = Depends(get_access)):
     """Roles, agents, admin areas, document categories and capabilities this user may use. The UI uses it
-    to decide which screens to show; every API call checks again on its own."""
+    to decide which screens to show; every API call checks again on its own. `self_approval`: this user may
+    approve or reject their own code tool uploads (a super_admin while ALLOW_SUPER_ADMIN_SELF_APPROVAL is
+    on, for testing; recorded as self_approved)."""
     summary = access.summary()
+    summary["self_approval"] = bool(access.is_super_admin and code_tools.self_approval_enabled())
     try:
         summary["capabilities"] = gateway.allowed_capabilities(access)
     except Exception:  # the registry is unreadable: show nothing rather than fail the whole page
@@ -39,12 +43,45 @@ def my_permissions(access: Access = Depends(get_access)):
     return summary
 
 
+def _skills_model(access: Access, model: str | None) -> str | None:
+    """The model the skills are filtered for: the one asked for (it must be one the user may pick for the
+    reports agent), else the model the reports agent uses for this user now, else None (no model filter:
+    a user without the reports agent)."""
+    if model is not None:
+        try:
+            model = agent_models.normalize(model)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Modelo no válido.")
+        if "reports" not in _my_agents(access) or \
+                model not in {m["model"] for m in agent_models.available(access, "reports")}:
+            raise HTTPException(status_code=422, detail="No puedes usar ese modelo.")
+        return model
+    if "reports" not in _my_agents(access):
+        return None
+    try:
+        return agent_models.resolve(access, "reports", "internal").model
+    except agent_models.NoModel:
+        return None
+
+
 @router.get("/skills")
-def my_skills(access: Access = Depends(get_access)):
+def my_skills(
+    model: str | None = Query(None, min_length=3, max_length=200),
+    disabled_mcps: list[str] = Query(default_factory=list, max_length=50),
+    access: Access = Depends(get_access),
+):
     """The skills this user can use now (enabled, granted, every capability they need usable by this
-    user): name, description and output formats, for the UI."""
-    return {"skills": [{"key": s.key, "name": s.name, "description": s.description, "version": s.version,
-                        "output_formats": list(s.output_formats)} for s in skills.available(access)]}
+    user): name, description and output formats, for the UI. Filtered as the agent filters them:
+    `disabled_mcps` (repeat the parameter) are the MCP servers switched off in the conversation, and a skill
+    that needs one is left out; `model` is the model the conversation answers with (one of GET /me/models'
+    reports models; default: the user's current reports model), and a skill whose tools that model may not
+    read is left out. The answer names the model used for the filter (null: none)."""
+    reader = _skills_model(access, model)
+    session_off = frozenset(k for k in disabled_mcps if k)
+    return {"model": reader, "disabled_mcps": sorted(session_off),
+            "skills": [{"key": s.key, "name": s.name, "description": s.description, "version": s.version,
+                        "output_formats": list(s.output_formats)}
+                       for s in skills.available(access, reader, session_off)]}
 
 
 @router.get("/starter-prompts")

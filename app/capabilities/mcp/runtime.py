@@ -233,6 +233,35 @@ def sync_operations(capability_row: dict, tools: list, by: str) -> dict:
     return report
 
 
+def reclassify(capability_row: dict, old_guard: str | None, new_guard: str | None, by: str,
+               may_mark: bool = True) -> dict:
+    """After the capability's guard changed: applies it to the tools already discovered, as discovery does
+    to new ones.
+    - marked: tools the new guard classifies as reads that weren't read-only. They are marked read-only and
+      left disabled (an admin enables them on purpose), unless `may_mark` is False (a write/financial
+      capability changed by an admin who is not super_admin: then they are only reported, in needs_review).
+    - unmarked: read-only tools the old guard classified as reads and the new one doesn't. They lose
+      read-only and are disabled. A tool an admin marked read-only by hand (the old guard didn't classify
+      it) is left as it is."""
+    report = {"marked": [], "unmarked": [], "needs_review": []}
+    if old_guard == new_guard:
+        return report
+    for op in registry.list_operations(capability_row["id"]):
+        name = op["operation"]
+        was = guards.classify(old_guard, name)
+        now = guards.classify(new_guard, name)
+        if now and not op.get("read_only"):
+            if not may_mark:
+                report["needs_review"].append(name)
+                continue
+            registry.update_operation(capability_row["id"], name, {"read_only": True, "enabled": False}, by)
+            report["marked"].append(name)
+        elif was and not now and op.get("read_only"):
+            registry.update_operation(capability_row["id"], name, {"read_only": False, "enabled": False}, by)
+            report["unmarked"].append(name)
+    return report
+
+
 async def discover(capability_row: dict, by: str) -> dict:
     capability = registry._capability(capability_row)
     tools = await list_tools(capability)

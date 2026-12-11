@@ -374,6 +374,40 @@ class RuntimeTest(SkillCase):
         self.assertEqual([(s["key"], s["version"], s["output_formats"]) for s in skills],
                          [("informe_campanas", 1, ["xlsx", "md"])])
 
+    def test_me_skills_filters_like_the_agent(self):
+        from core import security
+
+        ads = registry.create_capability("ads", "mcp", "Anuncios", "", "read", "internal",
+                                         {"url": "https://mcp.example.com/mcp"}, "t")
+        registry.add_operation(ads["id"], "list", "Lista", {"type": "object"}, {}, True, "t")
+        registry.update_operation(ads["id"], "list", {"enabled": True}, "t")
+        registry.update_capability(ads, {"enabled": True}, "t")
+        self.enabled_skill(make_zip(SKILL_MD.replace("[demo_reader]", "[demo_reader, ads]")))
+        self.registry_model_tools(True)
+        claims = self.rbac.claims("Marketing", rules=[rule("capability", k) for k in
+                                                      ("informe_campanas", "demo_reader", "ads")]
+                                  + [rule("model", MODEL), rule("agent", "reports")])
+        headers = {"Authorization": f"Bearer {security.create_access_token(claims)}"}
+        self.assertIsNone(self.client.get("/me/skills", headers=headers).json()["model"])  # no reports model yet
+        self.assertEqual(self.client.put("/me/models/reports", json={"model": MODEL}, headers=headers).status_code,
+                         200)
+
+        def keys(**params):
+            r = self.client.get("/me/skills", params=params, headers=headers)
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()
+
+        body = keys()
+        self.assertEqual([s["key"] for s in body["skills"]], ["informe_campanas"])
+        self.assertEqual(body["model"], MODEL)  # the user's reports model filtered it
+        # An MCP server switched off in the conversation removes the skills that need it
+        body = keys(disabled_mcps=["ads", "other"])
+        self.assertEqual((body["skills"], body["disabled_mcps"]), ([], ["ads", "other"]))
+        self.assertEqual([s["key"] for s in keys(model=MODEL)["skills"]], ["informe_campanas"])
+        # Only a model the user may pick for the reports agent
+        self.assertEqual(self.client.get("/me/skills", params={"model": "openai:otro"}, headers=headers).status_code,
+                         422)
+
 
 if __name__ == "__main__":
     unittest.main()

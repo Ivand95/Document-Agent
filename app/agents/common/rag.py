@@ -90,8 +90,12 @@ def rerank(query, docs, top_n):
     return [docs[i] for i in order[:top_n]]
 
 
-def answer_message(text) -> AIMessage:
-    """History stores the plain answer, not the JSON envelope."""
+def answer_message(text, web_sources: list | None = None) -> AIMessage:
+    """History stores the plain answer, not the JSON envelope. The web sources it cited ride along in
+    additional_kwargs (never sent to a model: the history is turned into role/content pairs) so a reopened
+    conversation shows them again (conversations/manager.py)."""
+    if web_sources:
+        return AIMessage(content=text, additional_kwargs={"web_sources": list(web_sources)})
     return AIMessage(content=text)
 
 

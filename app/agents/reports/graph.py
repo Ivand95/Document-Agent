@@ -67,8 +67,6 @@ MAX_FILE_CHARTS = 6
 
 NO_MODEL = ("El asistente de informes no tiene un modelo disponible para ti con estos datos. Pide a un "
             "administrador que habilite y te asigne un modelo para el asistente.")
-PREFERENCE_SKIPPED = ("Se usó {model}: el modelo que elegiste ({preferred}) no puede recibir estos datos o ya "
-                      "no está disponible para ti.")
 ATTACHMENT_CAPABILITY = "attachment"
 ATTACHMENT_OPERATION = "adjunto"
 NO_TOOLS = ("No tienes herramientas de datos disponibles para preparar informes. Pide a un administrador que "
@@ -232,6 +230,7 @@ class ReportState(TypedDict, total=False):
     problems: list[str]
     file: dict | None
     notes: list[str]
+    model_notice: dict | None
     report: dict
 
 
@@ -423,7 +422,7 @@ async def guard(state: ReportState, config: RunnableConfig = None):
     reason = await prompt_safety.check_question(state["messages"][-1].content)
     if reason is None:
         return {"blocked": False, "done": False, "notes": [], "result_ids": [], "problems": [], "file": None,
-                "skill": "", "draft": {}}
+                "skill": "", "draft": {}, "model_notice": None}
     log.warning("Prompt injection attempt blocked in the report agent (rule=%s)", reason)
     return {"blocked": True, **_finish(prompt_safety.BLOCKED_MESSAGE)}
 
@@ -455,11 +454,8 @@ def choose_model(access, data_class: str) -> agent_models.Choice:
     return agent_models.resolve(access, AGENT_KEY, data_class)
 
 
-def model_note(choice: agent_models.Choice) -> list[str]:
-    return [PREFERENCE_SKIPPED.format(model=choice.model, preferred=choice.preferred)] if choice.preferred else []
-
-
-def accept_plan(decided: dict, specs, available, attachments, model: str, data_class: str, notes: list) -> dict:
+def accept_plan(decided: dict, specs, available, attachments, model: str, data_class: str,
+                model_notice: dict | None = None) -> dict:
     """The state update for a report plan the model decided (intent "report")."""
     if not specs and not attachments:
         return _finish(NO_TOOLS, data_class, model)
@@ -467,7 +463,7 @@ def accept_plan(decided: dict, specs, available, attachments, model: str, data_c
         decided["skill"] = ""
     if decided.get("format") not in FORMATS:
         decided["format"] = ""
-    return {"plan": decided, "model": model, "data_class": data_class, "notes": notes}
+    return {"plan": decided, "model": model, "data_class": data_class, "notes": [], "model_notice": model_notice}
 
 
 async def plan(state: ReportState, config: RunnableConfig = None):
@@ -500,7 +496,8 @@ async def plan(state: ReportState, config: RunnableConfig = None):
     intent = decided.get("intent")
     if intent in ("clarify", "chat"):
         return _finish(decided.get("reply") or FAILED, history_class, model)
-    return accept_plan(decided, specs, available, attachments, model, history_class, model_note(choice))
+    return accept_plan(decided, specs, available, attachments, model, history_class,
+                       agent_models.model_notice(choice))
 
 
 async def prepare(state: ReportState, config: RunnableConfig = None):
@@ -764,6 +761,8 @@ async def answer(state: ReportState, config: RunnableConfig = None):
               "skill": state.get("skill") or None, "format": state["plan"].get("format") or None,
               # What the answer used: a reconnect to this conversation needs them again (conversations)
               "model": state["model"],
+              # The user's chosen model could not be used (not in the text: the UI shows it by «Modelo: …»)
+              "model_notice": state.get("model_notice"),
               "capabilities": sorted({r.capability_key for r in run_results.values()
                                       if r.capability_key != ATTACHMENT_CAPABILITY}
                                      | ({state["skill"]} if state.get("skill") else set())),

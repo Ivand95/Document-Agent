@@ -107,9 +107,12 @@ TOO_MANY = (f"Una conversación admite como máximo {MAX_PER_CONVERSATION} archi
 
 
 class AttachmentRefused(Exception):
-    def __init__(self, message: str, status: int):
+    """`message` for the user, `status` the HTTP status, `code` for the chat's error frames:
+    attachments_invalid | attachments_too_many | attachments_not_allowed | attachment_missing."""
+
+    def __init__(self, message: str, status: int, code: str = "attachments_invalid"):
         super().__init__(message)
-        self.message, self.status = message, status
+        self.message, self.status, self.code = message, status, code
 
 
 def valid_ids(value) -> list[str]:
@@ -119,7 +122,7 @@ def valid_ids(value) -> list[str]:
     if not isinstance(value, list) or not all(isinstance(i, str) and 0 < len(i) <= 64 for i in value):
         raise AttachmentRefused("La lista de archivos adjuntos no es válida.", 400)
     if len(value) > MAX_PER_CONVERSATION:
-        raise AttachmentRefused(TOO_MANY, 400)
+        raise AttachmentRefused(TOO_MANY, 400, "attachments_too_many")
     return list(dict.fromkeys(value))
 
 
@@ -130,14 +133,14 @@ def resolve(access: Access, new_ids: list[str], current: list[str] = ()) -> list
         return []
     if not can_attach(access):
         if new_ids:
-            raise AttachmentRefused(NOT_ALLOWED, 403)
+            raise AttachmentRefused(NOT_ALLOWED, 403, "attachments_not_allowed")
         return []
     kept, _ = store.get_many(access.user_id, [i for i in current if i not in new_ids])
     added, missing = store.get_many(access.user_id, new_ids)
     if missing:
-        raise AttachmentRefused(MISSING, 404)
+        raise AttachmentRefused(MISSING, 404, "attachment_missing")
     attachments = kept + added
     if len(attachments) > MAX_PER_CONVERSATION or \
             sum(a.kind == "image" for a in attachments) > MAX_IMAGES_PER_CONVERSATION:
-        raise AttachmentRefused(TOO_MANY, 400)
+        raise AttachmentRefused(TOO_MANY, 400, "attachments_too_many")
     return attachments

@@ -88,14 +88,31 @@ def _valid_id(value) -> str | None:
 # --- State ---------------------------------------------------------------------------------------------------
 
 
+def _to_dict(message) -> dict:
+    """{"role": "user", "content"} or {"role": "assistant", "content", "web_sources": [...]} (the web
+    sources the answer cited, [] when none)."""
+    if isinstance(message, HumanMessage):
+        return {"role": "user", "content": message.content}
+    sources = (message.additional_kwargs or {}).get("web_sources")
+    return {"role": "assistant", "content": message.content,
+            "web_sources": list(sources) if isinstance(sources, list) else []}
+
+
 def _to_dicts(messages) -> list[dict]:
-    return [{"role": "user" if isinstance(m, HumanMessage) else "assistant", "content": m.content}
-            for m in messages if isinstance(m, (HumanMessage, AIMessage))][-MAX_SAVED_MESSAGES:]
+    return [_to_dict(m) for m in messages if isinstance(m, (HumanMessage, AIMessage))][-MAX_SAVED_MESSAGES:]
+
+
+def _to_message(item: dict):
+    if item["role"] == "user":
+        return HumanMessage(content=item["content"])
+    sources = item.get("web_sources")
+    if isinstance(sources, list) and sources:
+        return AIMessage(content=item["content"], additional_kwargs={"web_sources": sources})
+    return AIMessage(content=item["content"])
 
 
 def _to_messages(items) -> list:
-    return [HumanMessage(content=i["content"]) if i["role"] == "user" else AIMessage(content=i["content"])
-            for i in items]
+    return [_to_message(i) for i in items]
 
 
 async def _values(live: Live) -> dict:

@@ -56,6 +56,7 @@ NO_PATHS = "No tienes permiso para usar este asistente."
 NO_MODEL = ("No tienes un modelo disponible para el asistente con estos datos. Pide a un administrador que te "
             "asigne uno.")
 FAILED = "Lo siento, tuve un problema al entender tu mensaje. Intenta de nuevo en unos minutos."
+REPORT_RATE_LIMITED = "report_rate_limited"  # the answer's code when the reports hourly limit refused the turn
 
 # The editable part (WP14, agents/common/prompts.py): version 1 of this agent's instructions. Used by the
 # router, which also writes the replies to greetings and the clarifying questions; the documents and reports
@@ -147,7 +148,9 @@ class AssistantState(TypedDict, total=False):
     problems: list[str]
     file: dict | None
     notes: list[str]
+    model_notice: dict | None
     report: dict
+    reply_code: str
 
 
 def _conf(config) -> dict:
@@ -158,8 +161,9 @@ def _paths(config) -> list[str]:
     return [p for p in PATHS if p in (_conf(config).get("paths") or ())]
 
 
-def _reply(text: str, model: str | None = None) -> dict:
-    return {"done": True, "mode": "chat", "reply": text, "route_model": model or "",
+def _reply(text: str, model: str | None = None, code: str = "") -> dict:
+    """A chat-mode answer; `code` marks a refusal the UI can recognise (report_rate_limited)."""
+    return {"done": True, "mode": "chat", "reply": text, "route_model": model or "", "reply_code": code,
             "messages": [AIMessage(content=text)]}
 
 
@@ -170,7 +174,7 @@ async def guard(state: AssistantState, config: RunnableConfig = None):
     reset = {"blocked": False, "done": False, "mode": "", "reply": "", "route_model": "", "result": {},
              "search_query": "", "context": [], "web_results": [], "answer": {}, "plan": {}, "model": "", "skill": "",
              "data_class": "", "result_ids": [], "draft": {}, "problems": [], "file": None, "notes": [],
-             "report": {}}
+             "model_notice": None, "report": {}, "reply_code": ""}
     reason = await prompt_safety.check_question(state["messages"][-1].content)
     if reason is None:
         return reset
@@ -244,12 +248,12 @@ async def route(state: AssistantState, config: RunnableConfig = None):
         quota = conf.get("report_quota")
         refused = quota() if callable(quota) else None
         if refused:
-            return _reply(refused, model)
+            return _reply(refused, model, REPORT_RATE_LIMITED)
         if agent != "reports":  # no reports model for this data: the documents model routed
             return _reply(reports.NO_MODEL, model)
         await reports._progress(config, "plan", "Preparando el informe…")
         update = reports.accept_plan(decided, specs, available, attachments, model, data_class,
-                                     reports.model_note(choice))
+                                     agent_models.model_notice(choice))
         return {**update, "mode": "reports", "route_model": model}
     return _reply(decided.get("reply") or FAILED, model)
 
@@ -274,6 +278,8 @@ def finish(state: AssistantState, config: RunnableConfig = None):
     else:
         text = state.get("reply") or FAILED
         result = {"mode": "chat", "content": text, "text": text}
+        if state.get("reply_code"):
+            result["code"] = state["reply_code"]
     result["used"] = {"models": sorted(set(models)), "capabilities": capabilities,
                       "data_class": state.get("history_data_class")}
     return {"result": result}

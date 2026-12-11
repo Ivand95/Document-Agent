@@ -22,11 +22,14 @@ def _plain_filename(value: str, what: str) -> str:
 
 
 # Addresses no MCP server lives at: the cloud metadata service (169.254.169.254 and the rest of
-# link-local), multicast, "any" and reserved ranges
+# link-local), multicast, "any" and reserved ranges. Loopback is allowed: Python counts ::1 as reserved
+# (it sits in ::/8), but it is a local MCP server just like 127.0.0.1
 def _forbidden_address(host: str) -> bool:
     try:
         address = ipaddress.ip_address(host.strip("[]"))
     except ValueError:
+        return False
+    if address.is_loopback:
         return False
     return (address.is_link_local or address.is_multicast or address.is_unspecified or address.is_reserved
             or getattr(address, "ipv4_mapped", None) is not None and _forbidden_address(str(address.ipv4_mapped)))

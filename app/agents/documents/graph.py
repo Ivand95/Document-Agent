@@ -115,8 +115,6 @@ prompts.register("documents", INSTRUCTIONS, lambda text: system_prompt(text, att
 FALLBACK_ERROR = "Lo siento, tuve un problema al generar la respuesta. Por favor intenta de nuevo."
 NO_MODEL = ("No tienes un modelo disponible para responder con estos datos. Pide a un administrador que te "
             "asigne un modelo para el asistente de documentos.")
-PREFERENCE_SKIPPED = ("Se respondió con {model}: el modelo que elegiste ({preferred}) no puede recibir estos "
-                      "datos o ya no está disponible para ti.")
 AGENT_KEY = "documents"
 
 
@@ -329,8 +327,6 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
 
     web_sources = web.references(web_results, data.get("used_web"))
     text = data["answer"]
-    if choice is not None and choice.preferred:
-        text += "\n\n_" + PREFERENCE_SKIPPED.format(model=choice.model, preferred=choice.preferred) + "_"
     answer = {
         "answer": text,
         "tags": data.get("tags") or [],
@@ -338,9 +334,11 @@ async def generate_answer(state: AgentState, config: RunnableConfig = None):
     }
     answer["attachments"] = attachment_references(shown, data.get("used_attachments"))
     answer["web_sources"] = web_sources
-    update = {"answer": answer, "messages": [rag.answer_message(text)]}
+    update = {"answer": answer, "messages": [rag.answer_message(text, web_sources)]}
     if choice is not None:
         answer["model"] = choice.model
+        # Not in the text: the UI shows it next to «Modelo: …»
+        answer["model_notice"] = agent_models.model_notice(choice)
         update["history_data_class"] = data_class
     return update
 

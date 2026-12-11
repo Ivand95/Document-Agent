@@ -32,6 +32,7 @@ import json
 import logging
 import os
 import re
+from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlparse
 
@@ -723,3 +724,64 @@ async def run(capability: Capability, op: Operation, args: dict, ctx) -> dict:
 
 
 gateway.register_executor(KIND, run)
+
+
+TEST_MAX_ROWS = 20  # a test run shows a sample: the admin checks the query works, not the data
+TESTABLE = ("query", *ROUTINES)
+
+
+class TrialRefused(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.message, self.status = message, status
+
+
+async def test_operation(access: Access, capability_row: dict, operation: str, args, max_rows: int = TEST_MAX_ROWS,
+                         ) -> dict:
+    """Runs a saved query or a routine from the admin panel before it is enabled (enabled or not, granted or
+    not), with the admin's arguments, on at most `max_rows` rows per result set, in the same always-rolled-back
+    transaction as a real call. Masked columns stay masked unless the admin has the unmasking feature.
+    Raises TrialRefused (unknown operation, one that isn't a saved query or routine, no connection); a
+    failure of the query itself comes back as {"ok": false, "error": {...}}."""
+    row = capability_registry.get_operation(capability_row["id"], operation)
+    if row is None:
+        raise TrialRefused("Operación no encontrada.", 404)
+    op = capability_registry._operation(row)
+    definition = _definition(op)
+    if definition.get("type") not in TESTABLE:
+        raise TrialRefused("Solo se prueban las consultas guardadas y los procedimientos o funciones.")
+    if definition.get("type") in ROUTINES and definition.get("schema", "").lower() not in \
+            {sch.lower() for sch in capability_row["config"].get("schemas") or []}:
+        raise TrialRefused("El esquema de esta rutina ya no está entre los permitidos.", 409)
+    connections = [c for c in capability_registry.list_connections(capability_row["id"]) if c["status"] != "disabled"]
+    if len(connections) != 1:
+        raise TrialRefused("La base de datos necesita una (y solo una) conexión activa.", 409)
+    capability = capability_registry._capability(capability_row, (op,))
+    config = SQLConfig.model_validate(capability.config).model_dump()
+    rows = max(1, min(int(max_rows), TEST_MAX_ROWS, config["max_rows"]))
+    connection_id = connections[0]["id"]
+    ctx = _TrialContext(access=access, constraints={}, limits={"max_rows": rows},
+                       secret=lambda _name: capability_registry.read_secret(connection_id))
+    started = asyncio.get_running_loop().time()
+    output, error = None, None
+    try:
+        gateway.validate_args(op, args)
+        output = await asyncio.wait_for(run(capability, op, args, ctx), config["timeout_seconds"] + 5)
+    except asyncio.TimeoutError:
+        error = CapabilityError("timeout", f"after {config['timeout_seconds']}s")
+    except CapabilityError as e:
+        error = e
+    return {"ok": error is None, "operation": operation, "max_rows": rows, "output": output,
+            "error": None if error is None else {"code": error.code, "message": error.message},
+            # A routine that ended the safety transaction was disabled and lost its read-only mark (run)
+            "disabled": bool(error is not None and error.code == "not_read_only"),
+            "duration_ms": int((asyncio.get_running_loop().time() - started) * 1000)}
+
+
+@dataclass(frozen=True)
+class _TrialContext:
+    """The part of a ToolContext that run() reads."""
+    access: Access
+    constraints: dict
+    limits: dict
+    secret: object

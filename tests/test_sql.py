@@ -357,6 +357,43 @@ class AdminTest(SqlCase):
         self.assertEqual(params, {"desde": "2026-01-01"})
         self.assertEqual(self.client.delete(self.path("query.cartera"), headers=self.admin).status_code, 204)
 
+    def test_saved_query_and_routine_can_be_tested_before_enabling(self):
+        body = {"operation": "query.cartera", "description": "Cartera",
+                "arg_schema": {"type": "object", "properties": {"desde": {"type": "string"}}, "required": ["desde"]},
+                "sql": "SELECT Sucursal, Monto FROM rpt.vPrestamos WHERE Fecha >= @desde"}
+        self.assertEqual(self.client.post(self.path() + "/operations", json=body, headers=self.admin).status_code, 201)
+        self.server.answer("rpt.vPrestamos", [(["Sucursal", "Monto"], [("Centro", i) for i in range(30)])])
+        test = self.path("query.cartera") + "/test"
+        # It shows real data: a capabilities admin also needs `use` on the database (a super_admin doesn't)
+        self.assertEqual(self.client.post(test, json={"args": {"desde": "2026-01-01"}},
+                                          headers=self.admin).status_code, 403)
+        user_admin = self.rbac.headers("Tecnología", rules=[rule("capability", "core")])
+        r = self.client.post(test, json={"args": {"desde": "2026-01-01"}, "max_rows": 5}, headers=user_admin)
+        self.assertEqual(r.status_code, 200, r.text)
+        result = r.json()
+        self.assertTrue(result["ok"])
+        self.assertFalse(registry.get_operation(self.cap["id"], "query.cartera")["enabled"])  # still disabled
+        self.assertEqual(len(result["output"]["result_sets"][0]["rows"]), 5)
+        self.assertIn("TOP 5", self.ran()[-1][0])
+        self.assertEqual(self.rbac.audit[-1][0], "operation.test")
+        self.assertNotIn("Centro", repr(self.rbac.audit[-1]))  # never the output
+        # Bad arguments come back as a failed test, not an HTTP error
+        r = self.client.post(test, json={"args": {}}, headers=self.super)
+        self.assertEqual((r.status_code, r.json()["ok"], r.json()["error"]["code"]), (200, False, "bad_arguments"))
+        # Built-ins are not tested here; more than 20 rows is refused
+        self.assertEqual(self.client.post(self.path("list_tables") + "/test", json={}, headers=self.super).status_code,
+                         400)
+        self.assertEqual(self.client.post(test, json={"args": {"desde": "x"}, "max_rows": 21},
+                                          headers=self.super).status_code, 422)
+        # A routine not yet marked read-only: super_admin only
+        self.discover()
+        proc = self.path("proc.rpt.usp_Desembolsos") + "/test"
+        self.assertEqual(self.client.post(proc, json={"args": {"Desde": "2026-01-01"}},
+                                          headers=user_admin).status_code, 403)
+        self.server.answer("usp_Desembolsos", [(["Mes", "Monto"], [("2026-01", 100)])])
+        r = self.client.post(proc, json={"args": {"Desde": "2026-01-01"}}, headers=self.super)
+        self.assertEqual((r.status_code, r.json()["ok"]), (200, True), r.text)
+
 
 class CallTest(SqlCase):
     def setUp(self):

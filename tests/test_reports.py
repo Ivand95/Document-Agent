@@ -329,7 +329,7 @@ class ReportSocketTest(ReportCase):
     def test_reports_per_hour(self):
         self.script = [plan_reply(intent="chat", reply="Hola")]
         frames = self.converse(self.token(extra=[rule("agent", "reports", reports_per_hour=1)]), "Hola", "Hola")
-        self.assertEqual(frames[-1]["type"], "error")
+        self.assertEqual((frames[-1]["type"], frames[-1]["code"]), ("error", "report_rate_limited"))
         self.assertIn("1 informes por hora", frames[-1]["content"])
 
     def test_unknown_attachment_is_refused(self):

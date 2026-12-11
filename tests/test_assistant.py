@@ -254,7 +254,12 @@ class DocumentsOnGatewayTest(AssistantCase):
         with mock.patch.dict(os.environ, {"DOC_CATEGORY_DATA_CLASSES": json.dumps({"rrhh": "sensitive"})}):
             result = self.ask(access, claims)
         self.assertEqual(self.models, [documents_env()])
-        self.assertIn(f"el modelo que elegiste ({MODEL})", result["answer"]["answer"])
+        # The notice is structured, not in the answer text
+        self.assertNotIn("el modelo que elegiste", result["answer"]["answer"])
+        notice = result["answer"]["model_notice"]
+        self.assertEqual((notice["model"], notice["preferred"], notice["reason"], notice["data_class"]),
+                         (documents_env(), MODEL, "data_class", "sensitive"))
+        self.assertIn(f"el modelo que elegiste ({MODEL})", notice["message"])
         self.assertEqual(result["history_data_class"], "sensitive")
 
     def test_no_model_for_the_data(self):
@@ -464,6 +469,7 @@ class AssistantSocketTest(AssistantCase):
         answers = [f for f in frames if f["type"] == "answer"]
         self.assertEqual([a["mode"] for a in answers], ["chat", "chat", "reports", "chat"])
         self.assertIn("1 informes por hora", answers[-1]["content"])
+        self.assertEqual([a.get("code") for a in answers], [None, None, None, "report_rate_limited"])
 
     def test_attachments_reach_the_report_path(self):
         token = self.token(rule("agent", "reports"))

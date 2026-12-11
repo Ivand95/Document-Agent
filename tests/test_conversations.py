@@ -22,6 +22,7 @@ from langgraph.graph import END, StateGraph  # noqa: E402
 from typing_extensions import TypedDict  # noqa: E402
 
 import main  # noqa: E402
+from agents.common import rag  # noqa: E402
 from agents.reports import graph as report_graph  # noqa: E402
 from api import chat  # noqa: E402
 from attachments import store as attachment_store  # noqa: E402
@@ -49,7 +50,10 @@ def documents_graph(seen: list):
         found, _ = attachment_store.get_many(conf.get("user_id") or "", ids)
         seen.append({"history": [m.content for m in state["messages"]], "attachments": [a.chunks for a in found]})
         text = f"respuesta {len(state['messages'])}"
-        return {"answer": {"answer": text}, "messages": [AIMessage(content=text)]}
+        # A question that mentions the web gets an answer citing a web source (agents/documents/graph.py)
+        sources = [{"title": "Fuente", "url": "https://example.com/a"}] if "web" in state["messages"][-1].content else []
+        return {"answer": {"answer": text, "web_sources": sources},
+                "messages": [rag.answer_message(text, sources)]}
 
     workflow = StateGraph(DocState)
     workflow.add_node("generate", generate)
@@ -136,6 +140,26 @@ class LifecycleTest(ConversationCase):
         self.assertEqual([m["content"] for m in again["history"]], ["primera", "respuesta 1"])
         self.ask(ws, "segunda")
         self.assertEqual(self.seen[-1]["history"], ["primera", "respuesta 1", "segunda"])
+
+    def test_history_keeps_the_web_sources_of_each_answer(self):
+        ws, ready = self.ws()
+        conversation_id = ready["conversation_id"]
+        self.ask(ws, "primera")
+        self.ask(ws, "busca en la web")
+        ws.close()
+        expected = [{"role": "user", "content": "primera"},
+                    {"role": "assistant", "content": "respuesta 1", "web_sources": []},
+                    {"role": "user", "content": "busca en la web"},
+                    {"role": "assistant", "content": "respuesta 3",
+                     "web_sources": [{"title": "Fuente", "url": "https://example.com/a"}]}]
+        _, again = self.ws(conversation_id=conversation_id)
+        self.assertEqual(again["history"], expected)
+        # Also once it slept: the sources are saved with the conversation and come back with it
+        time.sleep(0.05)
+        manager.sleep_idle(time.monotonic() + service.sleep_seconds() + 1)
+        self.assertIsNone(manager.awake(conversation_id))
+        _, woken = self.ws(conversation_id=conversation_id)
+        self.assertEqual(woken["history"], expected)
 
     def test_sleeps_while_the_socket_stays_open(self):
         ws, ready = self.ws()

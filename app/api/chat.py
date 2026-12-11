@@ -172,8 +172,28 @@ def parse_frame(data: str) -> dict:
     return parsed if isinstance(parsed, dict) else {"message": data}
 
 
-async def send_error(websocket: WebSocket, content: str):
-    await websocket.send_text(json.dumps({"type": "error", "content": content}))
+# The "code" of the WebSocket error frames, so the UI can react without reading the Spanish text
+class ErrorCode:
+    SESSION_EXPIRED = "session_expired"
+    UNAVAILABLE = "unavailable"  # permissions or the conversation store could not be read: try again
+    NOT_ALLOWED = "not_allowed"  # the user may no longer use this agent
+    INTERNAL = "internal_error"  # the content carries a reference code for support
+    MESSAGE_EMPTY = "message_empty"
+    MESSAGE_TOO_LONG = "message_too_long"
+    INVALID_EFFORT = "invalid_effort"
+    TOOL_NOT_AVAILABLE = "tool_not_available"  # mcp_toggle on an MCP server this conversation doesn't offer
+    TOOLS_UNAVAILABLE = "tools_unavailable"  # the MCP servers could not be listed
+    ATTACHMENTS_NOT_SUPPORTED = "attachments_not_supported"  # audio chat
+    REPORT_RATE_LIMITED = "report_rate_limited"  # the reports per hour limit
+    # Attachments: AttachmentRefused.code / AttachmentError.code (attachments_invalid, attachments_too_many,
+    # attachments_not_allowed, attachment_missing, attachment_invalid, attachment_limit, attachments_busy)
+
+
+async def send_error(websocket: WebSocket, content: str, code: str | None = None):
+    frame = {"type": "error", "content": content}
+    if code:
+        frame["code"] = code
+    await websocket.send_text(json.dumps(frame))
 
 
 async def socket_access(claims: dict) -> Access | None:
@@ -196,7 +216,8 @@ async def mcp_frame(websocket: WebSocket, frame: dict, access: Access, mcps_off:
     if frame.get("type") == "mcp_toggle":
         key, enabled = frame.get("key"), frame.get("enabled")
         if not isinstance(enabled, bool) or key not in {m["key"] for m in available}:
-            await send_error(websocket, "Esa herramienta no está disponible en esta conversación.")
+            await send_error(websocket, "Esa herramienta no está disponible en esta conversación.",
+                             ErrorCode.TOOL_NOT_AVAILABLE)
             return
         (mcps_off.discard if enabled else mcps_off.add)(key)
         available = [{**m, "enabled": m["key"] not in mcps_off} for m in available]
@@ -205,15 +226,16 @@ async def mcp_frame(websocket: WebSocket, frame: dict, access: Access, mcps_off:
 class SocketRefused(Exception):
     """The connection must be closed with this code and reason (for the log), after telling the user `message`."""
 
-    def __init__(self, code: int, reason: str, message: str = SESSION_EXPIRED):
+    def __init__(self, code: int, reason: str, message: str = SESSION_EXPIRED,
+                 error_code: str = ErrorCode.SESSION_EXPIRED):
         super().__init__(reason)
-        self.code, self.reason, self.message = code, reason, message
+        self.code, self.reason, self.message, self.error_code = code, reason, message, error_code
 
 
 async def refuse_socket(websocket: WebSocket, refused: SocketRefused):
     """Sends the user-facing error and closes; a client that already left is not an error."""
     try:
-        await send_error(websocket, refused.message)
+        await send_error(websocket, refused.message, refused.error_code)
         await websocket.close(code=refused.code, reason=refused.reason)
     except (WebSocketDisconnect, RuntimeError):
         pass
@@ -251,11 +273,12 @@ async def authorize_socket(token: str, agent_id: str) -> tuple[dict, Access]:
         access = await socket_access(claims)
     except Exception:
         log.exception("Could not load permissions (WebSocket connect)")
-        raise SocketRefused(1011, "Could not check permissions", UNAVAILABLE)
+        raise SocketRefused(1011, "Could not check permissions", UNAVAILABLE, ErrorCode.UNAVAILABLE)
     if access is None:
         raise SocketRefused(1008, "Could not validate credentials")
     if not agent_allowed(access, agent_id):
-        raise SocketRefused(1008, f"Not authorized for {agent_id} conversations", NOT_ALLOWED)
+        raise SocketRefused(1008, f"Not authorized for {agent_id} conversations", NOT_ALLOWED,
+                            ErrorCode.NOT_ALLOWED)
     return claims, access
 
 
@@ -316,7 +339,23 @@ def assistant_answer(result: dict) -> dict:
     fields = {"mode": mode, "content": out.get("content") or "", "models": (out.get("used") or {}).get("models") or []}
     if mode == "reports":
         fields.update(report_answer(out.get("report") or {}))
+    if out.get("code"):  # a refusal the UI can recognise, e.g. report_rate_limited
+        fields["code"] = out["code"]
     return fields
+
+
+def model_notice(agent_id: str, result: dict) -> dict | None:
+    """The answer's notice that the user's chosen model was not used (agent_models.model_notice), or None."""
+    if agent_id == ASSISTANT:
+        out = result.get("result") or {}
+        if out.get("mode") == "reports":
+            return (out.get("report") or {}).get("model_notice")
+        content = out.get("content")
+        return content.get("model_notice") if isinstance(content, dict) else None
+    if agent_id == "reports":
+        return (result.get("report") or {}).get("model_notice")
+    answer = result.get("answer")
+    return answer.get("model_notice") if isinstance(answer, dict) else None
 
 
 async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
@@ -325,7 +364,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     token in the URL (URLs end up in access logs). Its first frame must be {"type": "auth", "token": "<jwt>"}, sent within
     AUTH_TIMEOUT_SECONDS. Add "conversation_id" to go back to a saved conversation (GET /chat/conversations
     lists them); without it a new conversation starts. The server answers
-    {"type": "ready", "conversation_id", "history": [{"role", "content"}], "warnings": [...], "attachments": [...]},
+    {"type": "ready", "conversation_id", "history": [{"role", "content"}], "warnings": [...], "attachments": [...]}
+    (assistant entries of the history also carry "web_sources": the web sources that answer cited, [] if none),
     or sends {"type": "error", "content", "code"?} and closes the socket (1008, or 1011 when permissions
     can't be loaded). Codes: conversation_limit (with "conversations": the user's saved ones; delete one with
     DELETE /chat/conversations/{id}), conversation_not_found, conversation_unavailable (the user no longer
@@ -342,6 +382,10 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     {"message": "...", "attachments": ["<id>"]}; they stay in the conversation (kept with it until it is
     deleted), and every answer lists them ("attachments").
     Every answer carries the conversation_id. See conversations/ for how long conversations are kept.
+    Every chat but audio: the answer's "model_notice" is null, or {"model", "preferred", "reason":
+    "data_class" | "unavailable", "data_class", "message"} when the user's chosen model could not be used
+    (the note is no longer in the answer text).
+    Error frames during the conversation carry a "code" too (ErrorCode, and the attachment codes).
     Reports chat: while it works the server sends {"type": "progress", "stage": "...", "content": "..."}
     frames, and the answer adds sources, unverified, file, format and skill (see report_answer).
     Assistant chat (/ws/chat/assistant: documents and reports in one conversation, for users with either
@@ -382,7 +426,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
         return
     except Exception:
         log.exception("Could not open a conversation")
-        await refuse_socket(websocket, SocketRefused(1011, "Could not open the conversation", UNAVAILABLE))
+        await refuse_socket(websocket, SocketRefused(1011, "Could not open the conversation", UNAVAILABLE,
+                                                               ErrorCode.UNAVAILABLE))
         return
     try:
         await websocket.send_text(json.dumps(ready_frame(live, history, warnings)))
@@ -398,7 +443,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
             cid = uuid.uuid4().hex[:8]  # lets a user report an error without exposing details
 
             if len(data) > MAX_FRAME_CHARS:
-                await send_error(websocket, f"El mensaje es demasiado largo (máximo {MAX_MESSAGE_CHARS} caracteres).")
+                await send_error(websocket, f"El mensaje es demasiado largo (máximo {MAX_MESSAGE_CHARS} caracteres).",
+                                 ErrorCode.MESSAGE_TOO_LONG)
                 continue
 
             frame = parse_frame(data)
@@ -408,7 +454,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 claims = decode_token(token)
             except JWTError:
                 if frame.get("type") != "auth":
-                    await send_error(websocket, SESSION_EXPIRED)
+                    await send_error(websocket, SESSION_EXPIRED, ErrorCode.SESSION_EXPIRED)
                     await websocket.close(code=1008)
                     return
 
@@ -416,7 +462,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 try:
                     renewed = decode_token(str(frame.get("token", "")))
                 except JWTError:
-                    await send_error(websocket, SESSION_EXPIRED)
+                    await send_error(websocket, SESSION_EXPIRED, ErrorCode.SESSION_EXPIRED)
                     await websocket.close(code=1008)
                     return
                 same_user = renewed.get("sub") == claims.get("sub") and renewed.get("user_id") == claims.get("user_id")
@@ -434,7 +480,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 try:
                     live.effort = effort_choice(frame, live.effort)
                 except ValueError as e:
-                    await send_error(websocket, str(e))
+                    await send_error(websocket, str(e), ErrorCode.INVALID_EFFORT)
                     continue
                 await websocket.send_text(json.dumps({"type": "effort", "effort": live.effort}))
                 continue
@@ -448,20 +494,21 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                     await mcp_frame(websocket, frame, access, live.mcps_off)
                 except Exception:
                     log.exception("[%s] could not list the MCP servers", cid)
-                    await send_error(websocket, UNAVAILABLE)
+                    await send_error(websocket, UNAVAILABLE, ErrorCode.TOOLS_UNAVAILABLE)
                 continue
 
             user_message = frame.get("message")
             if not isinstance(user_message, str) or not user_message.strip():
-                await send_error(websocket, "Mensaje vacío.")
+                await send_error(websocket, "Mensaje vacío.", ErrorCode.MESSAGE_EMPTY)
                 continue
             if len(user_message) > MAX_MESSAGE_CHARS:
-                await send_error(websocket, f"El mensaje es demasiado largo (máximo {MAX_MESSAGE_CHARS} caracteres).")
+                await send_error(websocket, f"El mensaje es demasiado largo (máximo {MAX_MESSAGE_CHARS} caracteres).",
+                                 ErrorCode.MESSAGE_TOO_LONG)
                 continue
             try:
                 chosen_effort = effort_choice(frame, live.effort)
             except ValueError as e:
-                await send_error(websocket, str(e))
+                await send_error(websocket, str(e), ErrorCode.INVALID_EFFORT)
                 continue
 
             # Permissions are checked again for every question (cached for RBAC_CACHE_SECONDS), so a
@@ -470,10 +517,10 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 access = await socket_access(claims)
             except Exception:
                 log.exception("[%s] could not load permissions", cid)
-                await send_error(websocket, UNAVAILABLE)
+                await send_error(websocket, UNAVAILABLE, ErrorCode.UNAVAILABLE)
                 continue
             if access is None or not agent_allowed(access, agent_id):
-                await send_error(websocket, NO_LONGER_ALLOWED)
+                await send_error(websocket, NO_LONGER_ALLOWED, ErrorCode.NOT_ALLOWED)
                 await websocket.close(code=1008)
                 return
 
@@ -481,12 +528,12 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
             try:
                 live = await conversations.ensure_awake(live)
             except conversations.ConversationRefused as refused:
-                await send_error(websocket, refused.message)
+                await send_error(websocket, refused.message, refused.code)
                 await websocket.close(code=1008)
                 return
             except Exception:
                 log.exception("[%s] could not wake conversation %s", cid, live.id)
-                await send_error(websocket, conversations.UNAVAILABLE)
+                await send_error(websocket, conversations.UNAVAILABLE, ErrorCode.UNAVAILABLE)
                 continue
 
             async with live.lock:
@@ -499,18 +546,16 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                             access, chat_attachments.valid_ids(frame.get("attachments")), live.attachment_ids)
                         attachment_store.claim(attachments, live.id)
                         await conversations.keep_attachments(live, attachments)
-                    except AttachmentRefused as e:
-                        await send_error(websocket, e.message)
-                        continue
-                    except AttachmentError as e:
-                        await send_error(websocket, e.message)
+                    except (AttachmentRefused, AttachmentError) as e:
+                        await send_error(websocket, e.message, e.code)
                         continue
                     except Exception:
                         log.exception("[%s] could not load or keep the conversation's attachments", cid)
-                        await send_error(websocket, conversations.UNAVAILABLE)
+                        await send_error(websocket, conversations.UNAVAILABLE, ErrorCode.UNAVAILABLE)
                         continue
                 elif frame.get("attachments"):
-                    await send_error(websocket, "Esta conversación no admite archivos adjuntos.")
+                    await send_error(websocket, "Esta conversación no admite archivos adjuntos.",
+                                     ErrorCode.ATTACHMENTS_NOT_SUPPORTED)
                     continue
 
                 async def progress(stage: str, content: str):
@@ -522,7 +567,8 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                 if reports:
                     limits = report_limits.for_user(access)
                     if not report_limits.take_request(access.user_id, limits["reports_per_hour"]):
-                        await send_error(websocket, RATE_LIMITED.format(n=limits["reports_per_hour"]))
+                        await send_error(websocket, RATE_LIMITED.format(n=limits["reports_per_hour"]),
+                                         ErrorCode.REPORT_RATE_LIMITED)
                         continue
                     run.update({"max_tool_calls": limits["max_tool_calls"], "progress": progress})
                 elif assistant:
@@ -549,7 +595,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
                         result = await graph.ainvoke(inputs, config=config)
                 except Exception:
                     log.exception("[%s] agent failed", cid)
-                    await send_error(websocket, INTERNAL_ERROR.format(cid=cid))
+                    await send_error(websocket, INTERNAL_ERROR.format(cid=cid), ErrorCode.INTERNAL)
                     continue
 
                 try:
@@ -574,6 +620,9 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
             elif assistant:
                 answer.update(assistant_answer(result))
             if not audio:
+                # The user's chosen model could not be used for this answer (null otherwise); the UI shows
+                # its message next to «Modelo: …»
+                answer["model_notice"] = model_notice(agent_id, result)
                 # The files this conversation still has (one that was removed is no longer listed)
                 answer["attachments"] = [a.public() for a in attachments]
             await websocket.send_text(json.dumps(answer))
@@ -583,7 +632,7 @@ async def chat_socket(websocket: WebSocket, get_graph, agent_id: str):
     except Exception:
         log.exception("Unexpected WebSocket error (conversation %s)", live.id)
         try:
-            await send_error(websocket, INTERNAL_ERROR.format(cid=live.id[:8]))
+            await send_error(websocket, INTERNAL_ERROR.format(cid=live.id[:8]), ErrorCode.INTERNAL)
         except RuntimeError:
             pass  # the client is already gone
         finally:

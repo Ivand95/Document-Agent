@@ -18,7 +18,7 @@ import os
 import threading
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from core import llm
@@ -66,6 +66,27 @@ class Choice:
     model: str  # "provider:model_id"
     source: str  # user | department | role | env
     preferred: str | None = None  # the user's own choice when it could not be used (and something else was)
+    # Why `preferred` was skipped: "data_class" (it may not read this conversation's data) or "unavailable"
+    preferred_reason: str | None = None
+    data_class: str | None = field(default=None, compare=False)  # the data class the choice was made for
+
+
+NOTICE_TEXT = {
+    "data_class": "Se usó {model}: el modelo que elegiste ({preferred}) no puede recibir estos datos.",
+    "unavailable": "Se usó {model}: el modelo que elegiste ({preferred}) ya no está disponible para ti.",
+}
+
+
+def model_notice(choice: "Choice | None") -> dict | None:
+    """The structured notice for an answer that did not use the user's chosen model, for the UI to show next
+    to «Modelo: …» (answers carry it as `model_notice`; null when the user's choice was used):
+    {"model", "preferred", "reason": "data_class" | "unavailable", "data_class", "message"}."""
+    if choice is None or not choice.preferred:
+        return None
+    reason = choice.preferred_reason or "unavailable"
+    return {"model": choice.model, "preferred": choice.preferred, "reason": reason,
+            "data_class": choice.data_class,
+            "message": NOTICE_TEXT[reason].format(model=choice.model, preferred=choice.preferred)}
 
 
 def _db():
@@ -203,16 +224,16 @@ def candidates(access: Access, agent: str) -> list[tuple[str, str]]:
 
 def resolve(access: Access, agent: str, data_class: str) -> Choice:
     """The model this agent uses for this user on data of `data_class`. Raises NoModel."""
-    errors, preferred = [], None
+    errors, preferred, reason = [], None, None
     for ref, source in candidates(access, agent):
         try:
             authorize(access, agent, ref, data_class)
         except ModelError as e:
             errors.append(f"{ref} ({e.code})")
             if source == "user":
-                preferred = ref
+                preferred, reason = ref, "data_class" if e.code == "data_class" else "unavailable"
             continue
-        return Choice(ref, source, preferred)
+        return Choice(ref, source, preferred, reason, data_class)
     raise NoModel(agent, data_class, errors)
 
 

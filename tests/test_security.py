@@ -345,6 +345,20 @@ class WebSocketSecurityTest(EnvTestCase):
             ws.send_json({"message": "hola"})
             self.assertEqual(ws.receive_json()["type"], "answer")
 
+    def test_errors_during_the_conversation_carry_a_code(self):
+        with self.connect(security.create_access_token(self.claims)) as ws:
+            for frame, code in (({"message": "  "}, "message_empty"),
+                                ({"message": "x" * (chat.MAX_MESSAGE_CHARS + 1)}, "message_too_long"),
+                                ({"message": "hola", "effort": "muchísimo"}, "invalid_effort"),
+                                ({"type": "mcp_toggle", "key": "nope", "enabled": False}, "tool_not_available"),
+                                ({"message": "hola", "attachments": "x"}, "attachments_invalid"),
+                                ({"message": "hola", "attachments": ["nope"]}, "attachment_missing")):
+                ws.send_json(frame)
+                error = ws.receive_json()
+                self.assertEqual((error["type"], error.get("code")), ("error", code), frame)
+            ws.send_json({"message": "hola"})
+            self.assertEqual(ws.receive_json()["type"], "answer")  # still open
+
     def test_successful_auth_frame_gets_ready(self):
         with self.client.websocket_connect("/ws/chat") as ws:
             ws.send_json({"type": "auth", "token": security.create_access_token(self.claims)})
@@ -352,8 +366,8 @@ class WebSocketSecurityTest(EnvTestCase):
             ws.send_json({"message": "hola"})
             self.assertEqual(ws.receive_json()["type"], "answer")
 
-    def assertRefused(self, ws, code=1008, message=chat.SESSION_EXPIRED):
-        self.assertEqual(ws.receive_json(), {"type": "error", "content": message})
+    def assertRefused(self, ws, code=1008, message=chat.SESSION_EXPIRED, error_code=chat.ErrorCode.SESSION_EXPIRED):
+        self.assertEqual(ws.receive_json(), {"type": "error", "content": message, "code": error_code})
         with self.assertRaises(WebSocketDisconnect) as ctx:
             ws.receive_json()
         self.assertEqual(ctx.exception.code, code)
@@ -365,13 +379,13 @@ class WebSocketSecurityTest(EnvTestCase):
         with mock.patch.object(chat, "socket_access", mock.AsyncMock(side_effect=RuntimeError("db down"))):
             with self.client.websocket_connect("/ws/chat") as ws:
                 ws.send_json({"type": "auth", "token": security.create_access_token(self.claims)})
-                self.assertRefused(ws, code=1011, message=chat.UNAVAILABLE)
+                self.assertRefused(ws, code=1011, message=chat.UNAVAILABLE, error_code=chat.ErrorCode.UNAVAILABLE)
         self.assertEqual(self.graph.calls, [])
 
     def test_agent_not_allowed_at_connect_says_so(self):
         with self.client.websocket_connect("/ws/chat/audio") as ws:
             ws.send_json({"type": "auth", "token": security.create_access_token(self.claims)})
-            self.assertRefused(ws, message=chat.NOT_ALLOWED)
+            self.assertRefused(ws, message=chat.NOT_ALLOWED, error_code=chat.ErrorCode.NOT_ALLOWED)
 
     def test_renewal_sent_before_reading_ready_works(self):
         token = security.create_access_token(self.claims)

@@ -229,7 +229,8 @@ class EndpointAccessTest(unittest.TestCase):
             for first in ({"message": "hola"}, {"type": "auth"}, {"type": "auth", "token": "forged"}):
                 with self.client.websocket_connect(path) as ws:
                     ws.send_json(first)
-                    self.assertEqual(ws.receive_json(), {"type": "error", "content": chat.SESSION_EXPIRED})
+                    self.assertEqual(ws.receive_json(), {"type": "error", "content": chat.SESSION_EXPIRED,
+                                                         "code": "session_expired"})
                     with self.assertRaises(WebSocketDisconnect) as ctx:
                         ws.receive_json()
                 self.assertEqual(ctx.exception.code, 1008, path)

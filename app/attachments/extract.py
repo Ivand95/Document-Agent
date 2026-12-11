@@ -40,11 +40,12 @@ OFFICE_PART = {".docx": "word/document.xml", ".xlsx": "xl/workbook.xml", ".pptx"
 
 
 class AttachmentError(Exception):
-    """A file that can't be attached. `message` is for the user (Spanish); `status` the HTTP status."""
+    """A file that can't be attached. `message` is for the user (Spanish); `status` the HTTP status; `code`
+    for the chat's error frames (attachment_invalid, or attachment_limit / attachments_busy from the store)."""
 
-    def __init__(self, message: str, status: int = 400):
+    def __init__(self, message: str, status: int = 400, code: str = "attachment_invalid"):
         super().__init__(message)
-        self.message, self.status = message, status
+        self.message, self.status, self.code = message, status, code
 
 
 @dataclass(frozen=True)
@@ -189,7 +190,8 @@ def _docling_markdown(filename: str, data: bytes) -> str:
 
 def convert(filename: str, ext: str, data: bytes) -> str:
     if not _slots.acquire(timeout=CONVERSION_WAIT_SECONDS):
-        raise AttachmentError("El servidor está procesando otros archivos. Intenta de nuevo en unos minutos.", 503)
+        raise AttachmentError("El servidor está procesando otros archivos. Intenta de nuevo en unos minutos.", 503,
+                              "attachments_busy")
     try:
         return _docling_markdown(f"adjunto{ext}", data)  # Docling never sees the user's file name
     except AttachmentError:

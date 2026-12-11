@@ -95,10 +95,10 @@ def add(user_id: str, extracted: Extracted, chunks: list[str], removed_sections:
     with _lock:
         if sum(1 for a in _items.values() if a.user_id == attachment.user_id) >= MAX_PER_USER:
             raise AttachmentError(f"Tienes {MAX_PER_USER} archivos adjuntos activos. Quita alguno antes de "
-                                  "adjuntar otro.", 429)
+                                  "adjuntar otro.", 429, "attachment_limit")
         if _used_bytes() + attachment.memory() > STORE_MAX_BYTES:
             raise AttachmentError("El servidor no puede recibir más archivos en este momento. Intenta de nuevo "
-                                  "más tarde.", 503)
+                                  "más tarde.", 503, "attachments_busy")
         _items[attachment.id] = attachment
     return attachment
 
@@ -182,7 +182,7 @@ def restore(user_id: str, record: dict) -> Attachment:
         )
         if _used_bytes() + attachment.memory() > STORE_MAX_BYTES:
             raise AttachmentError("El servidor no puede recibir más archivos en este momento. Intenta de nuevo "
-                                  "más tarde.", 503)
+                                  "más tarde.", 503, "attachments_busy")
         _items[attachment.id] = attachment
         return attachment
 
